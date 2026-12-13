@@ -105,6 +105,35 @@ builder.Services.AddRateLimiter(options =>
     };
 });
 
+// >>> CORS: allow the Angular dev server and the deployed front end <<<
+// Origins come from configuration so the same image works locally and in deployment.
+// Add every origin the UI is served from; a trailing slash will NOT match, so omit it.
+const string CorsPolicyName = "EquipFlowUi";
+
+var allowedOrigins = builder.Configuration
+    .GetSection("Cors:AllowedOrigins")
+    .Get<string[]>() ?? [];
+
+if (allowedOrigins.Length == 0)
+{
+    allowedOrigins = ["http://localhost:4200"];
+}
+
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy(CorsPolicyName, policy =>
+    {
+        policy
+            .WithOrigins(allowedOrigins)
+            .AllowAnyHeader()
+            .AllowAnyMethod()
+            .AllowCredentials()
+            // The chat endpoint returns the run id here; the UI needs it to follow a run.
+            .WithExposedHeaders("X-Correlation-Id");
+    });
+});
+// >>> END CORS <<<
+
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
@@ -187,9 +216,35 @@ builder.Services.AddSingleton<ITokenEstimator, HeuristicTokenEstimator>();
 
 builder.Services.AddLLMProviders(builder.Configuration);
 
-var primaryProvider = builder.Configuration["DefaultLlmProvider"] ?? "OpenAI";
-var fallbackProvider = builder.Configuration["Llm:FallbackProvider"] ?? "Ollama";
+// >>> LLM PROVIDER SELECTION: one config shape, everything under "Llm:" <<<
+var primaryProvider = builder.Configuration["Llm:DefaultProvider"] ?? "Ollama";
+var fallbackProvider = builder.Configuration["Llm:FallbackProvider"] ?? "Mock";
+
+// Zero-config guard: the OpenAI adapter throws in its constructor when no key is configured.
+// Without a real key we must never route to OpenAI, or the first AI request (and the health
+// check) fails instead of degrading to Ollama or Mock.
+var openAiApiKey = builder.Configuration["Llm:OpenAI:ApiKey"];
+var hasUsableOpenAiKey = !string.IsNullOrWhiteSpace(openAiApiKey)
+    && !openAiApiKey.Contains("REPLACE_ME", StringComparison.OrdinalIgnoreCase)
+    && !openAiApiKey.Contains("YOUR_", StringComparison.OrdinalIgnoreCase);
+
+if (!hasUsableOpenAiKey && string.Equals(primaryProvider, "OpenAI", StringComparison.OrdinalIgnoreCase))
+{
+    primaryProvider = "Ollama";
+}
+
+if (!hasUsableOpenAiKey && string.Equals(fallbackProvider, "OpenAI", StringComparison.OrdinalIgnoreCase))
+{
+    fallbackProvider = "Mock";
+}
+
+if (string.Equals(fallbackProvider, primaryProvider, StringComparison.OrdinalIgnoreCase))
+{
+    fallbackProvider = string.Equals(primaryProvider, "Mock", StringComparison.OrdinalIgnoreCase) ? "Ollama" : "Mock";
+}
+
 var providerChain = new List<string> { primaryProvider, fallbackProvider };
+// >>> END LLM PROVIDER SELECTION <<<
 
 builder.Services.AddScoped<ILLMProvider>(serviceProvider =>
     new ConfiguredLlmProvider(
@@ -254,7 +309,15 @@ if (isSeedMode)
     return;
 }
 
+app.Logger.LogInformation(
+    "LLM provider chain: {Primary} -> {Fallback} (OpenAI key configured: {HasKey}).",
+    primaryProvider,
+    fallbackProvider,
+    hasUsableOpenAiKey);
+
 // Configure the HTTP request pipeline.
+app.UseRouting();
+app.UseCors(CorsPolicyName); // Must sit between routing and authorization, before any endpoint runs.
 app.UseMiddleware<SecurityHeadersMiddleware>(); // Inject OWASP headers early
 app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseAuthentication();

@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using System.Data;
-using System.Text;
+using EquipFlow.Application.Features.Documents.Commands.IngestDocument;
 using EquipFlow.Application.Options;
 using Microsoft.Extensions.Options;
 
@@ -172,136 +172,109 @@ public class DatabaseSeeder
             return;
         }
 
-        _logger.LogInformation("Seeding expanded document corpus (36 documents, ~180 pages) for grounded retrieval...");
+        var corpus = SeedDocumentLoader.Load();
+        _logger.LogInformation(
+            "Seeding document corpus from {Count} plant documents (embedded markdown)...",
+            corpus.Count);
 
-        var equipmentList = new[] { 
-            "P-101", "M-101", "C-101", "CV-101", 
-            "P-201", "M-201", "C-201", "CV-201", 
-            "P-301", "M-301", "C-301", "CV-301" 
-        };
-        
-        var lineMap = new Dictionary<string, string>
+        var totalChunks = 0;
+
+        foreach (var seedDocument in corpus)
         {
-            { "P-101", "Line-1" }, { "M-101", "Line-1" }, { "C-101", "Line-1" }, { "CV-101", "Line-1" },
-            { "P-201", "Line-2" }, { "M-201", "Line-2" }, { "C-201", "Line-2" }, { "CV-201", "Line-2" },
-            { "P-301", "Line-3" }, { "M-301", "Line-3" }, { "C-301", "Line-3" }, { "CV-301", "Line-3" }
-        };
+            var documentMetadata = new DocumentMetadata(
+                Source: seedDocument.Source,
+                Section: "General",
+                PageNumber: 1,
+                Version: seedDocument.Version,
+                Format: seedDocument.Format);
 
-        var docTypes = new[] { DocumentType.EquipmentManual, DocumentType.SOP, DocumentType.TroubleshootingGuide };
-        int totalDocs = 0;
+            var document = new Document(seedDocument.Title, seedDocument.Type, documentMetadata);
+            document.MarkAsProcessing();
 
-        foreach (var equipmentId in equipmentList)
-        {
-            var line = lineMap[equipmentId];
-            
-            foreach (var docType in docTypes)
+            var chunks = _chunker.ChunkText(seedDocument.Body);
+            if (chunks.Count == 0)
             {
-                var title = $"{equipmentId} {docType.ToString().Replace("_", " ")}";
-                // Generate ~2500 words per document to ensure the total corpus exceeds 150 pages
-                var content = GenerateTechnicalContent(equipmentId, docType.ToString(), targetWordCount: 2500);
-                
-                var documentMetadata = new DocumentMetadata(
-                    Source: "EquipTech Internal Knowledge Base",
-                    Section: "General",
-                    PageNumber: 1,
-                    Version: "2.1",
-                    Format: "PDF");
-                    
-                var document = new Document(title, docType, documentMetadata);
-                document.MarkAsProcessing();
+                throw new InvalidOperationException(
+                    $"Seed document '{seedDocument.Title}' produced no chunks. Check that its body is not empty.");
+            }
 
-                var chunks = _chunker.ChunkText(content);
-                var chunkTexts = chunks.Select(c => c.Text).ToList();
-                
-                _logger.LogInformation("Generating embeddings for {Title} ({Count} chunks)...", title, chunks.Count);
-                var embeddings = await _embeddingPort.GenerateEmbeddingsAsync(chunkTexts, cancellationToken);
+            var chunkTexts = chunks.Select(chunk => chunk.Text).ToList();
 
-                for (int i = 0; i < chunks.Count; i++)
+            _logger.LogInformation(
+                "Generating embeddings for {Title} ({Count} chunks)...",
+                seedDocument.Title,
+                chunks.Count);
+
+            var embeddings = await _embeddingPort.GenerateEmbeddingsAsync(chunkTexts, cancellationToken);
+
+            if (embeddings.Length != chunks.Count)
+            {
+                throw new InvalidOperationException(
+                    $"Embedding count mismatch for '{seedDocument.Title}': expected {chunks.Count}, got {embeddings.Length}.");
+            }
+
+            // Page numbers follow the document structure: the title block is page 1 and every new
+            // markdown section starts a new page. This keeps the citation page stable and truthful.
+            var pageNumber = 1;
+            string? previousSection = null;
+
+            for (var index = 0; index < chunks.Count; index++)
+            {
+                var chunkResult = chunks[index];
+                var section = chunkResult.Section ?? "General";
+
+                if (previousSection is not null
+                    && !string.Equals(section, previousSection, StringComparison.Ordinal))
                 {
-                    var chunkResult = chunks[i];
-                    var tokenCount = chunkResult.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-                    var section = chunkResult.Section ?? "General";
-
-                    var chunkMetadata = new DocumentMetadata(
-                        Source: documentMetadata.Source,
-                        Section: section,
-                        PageNumber: documentMetadata.PageNumber + (i / 2), // Simulate page progression
-                        Version: documentMetadata.Version,
-                        Format: documentMetadata.Format);
-
-                    var chunk = new DocumentChunk(
-                        document.Id,
-                        chunkResult.Text,
-                        chunkMetadata,
-                        tokenCount,
-                        equipmentId,
-                        line);
-                    
-                    chunk.SetEmbedding(embeddings[i]);
-                    document.AddChunk(chunk);
+                    pageNumber++;
                 }
 
-                document.MarkAsReady();
-                _context.Documents.Add(document);
-                totalDocs++;
-                
-                // Save periodically to avoid massive memory spikes and transaction log issues
-                if (totalDocs % 5 == 0)
-                {
-                    await _context.SaveChangesAsync(cancellationToken);
-                    _logger.LogInformation("Saved {Count} documents to database...", totalDocs);
-                }
+                previousSection = section;
+
+                var chunkMetadata = new DocumentMetadata(
+                    Source: seedDocument.Source,
+                    Section: section,
+                    PageNumber: pageNumber,
+                    Version: seedDocument.Version,
+                    Format: seedDocument.Format);
+
+                var chunk = new DocumentChunk(
+                    document.Id,
+                    chunkResult.Text,
+                    chunkMetadata,
+                    chunkResult.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length,
+                    seedDocument.EquipmentId,
+                    seedDocument.ProductionLine);
+
+                chunk.SetEmbedding(embeddings[index]);
+                document.AddChunk(chunk);
             }
+
+            // Same content hash the ingestion pipeline computes, so a re-ingested copy of the
+            // same document is recognised as a duplicate (FR-010).
+            document.SetContentHash(DocumentContentHasher.ComputeHash(seedDocument.Body));
+            document.MarkAsReady();
+
+            _context.Documents.Add(document);
+
+            totalChunks += chunks.Count;
+            await _context.SaveChangesAsync(cancellationToken);
+
+            _logger.LogInformation(
+                "Seeded {Title} as {Type} on {Equipment} ({Line}) with {Count} chunks.",
+                seedDocument.Title,
+                seedDocument.Type,
+                seedDocument.EquipmentId ?? "plant-wide",
+                seedDocument.ProductionLine ?? "all lines",
+                chunks.Count);
         }
 
-        await _context.SaveChangesAsync(cancellationToken);
-        _logger.LogInformation("Successfully seeded {Count} documents into the corpus.", totalDocs);
+        _logger.LogInformation(
+            "Successfully seeded {Documents} documents and {Chunks} chunks into the corpus.",
+            corpus.Count,
+            totalChunks);
     }
 
-    private string GenerateTechnicalContent(string equipmentName, string docType, int targetWordCount)
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine($"# {docType} for {equipmentName}");
-        sb.AppendLine($"Revision 2.1. Effective Date: 2026-01-01. Equipment: {equipmentName}");
-        sb.AppendLine();
-        
-        sb.AppendLine("## SAFETY WARNINGS");
-        sb.AppendLine("WARNING: Failure to follow these instructions may result in severe injury or death. Ensure all Lockout/Tagout (LOTO) procedures are strictly adhered to before commencing any maintenance activity on this equipment. Verify zero energy state using a calibrated multimeter. Wear appropriate Personal Protective Equipment (PPE) including safety glasses, steel-toed boots, and arc-flash rated clothing where applicable. Never bypass safety interlocks or defeat emergency stop mechanisms. Ensure proper ventilation when working with chemical solvents or lubricants.");
-        sb.AppendLine();
-
-        string[] sections = { "Preparation", "Initial Inspection", "Disassembly Procedure", "Component Replacement", "Reassembly", "Testing and Commissioning", "Routine Maintenance Schedule", "Troubleshooting Matrix", "Calibration Procedures", "Environmental Controls" };
-        
-        // Use a deterministic seed based on equipment and doc type so content is consistent across runs
-        Random rnd = new Random(equipmentName.GetHashCode() + docType.GetHashCode());
-        int currentWords = 50;
-        
-        int stepCounter = 1;
-        while (currentWords < targetWordCount)
-        {
-            string section = sections[rnd.Next(sections.Length)];
-            sb.AppendLine($"## {section}");
-            
-            for (int i = 0; i < 5; i++)
-            {
-                string step = $"Step {stepCounter++}: Inspect the primary {section.ToLower()} components of the {equipmentName}. ";
-                step += $"Verify that the torque specifications for all mounting bolts are within the manufacturer's tolerances (typically 45-60 Nm). ";
-                step += $"Check for signs of abnormal wear, thermal degradation, or chemical corrosion on the external housing. ";
-                step += $"If any anomalies are detected during this phase, halt the procedure immediately and consult the shift supervisor. ";
-                step += $"Document all findings in the Computerized Maintenance Management System (CMMS) using work order category '{section}'. ";
-                step += $"Ensure that all replacement parts used during this procedure are Original Equipment Manufacturer (OEM) certified and match the exact part number specified in the Bill of Materials (BOM) for {equipmentName}. ";
-                step += $"Lubricate all moving bearings using NLGI Grade 2 synthetic grease, applying exactly 15 grams per bearing housing. ";
-                step += $"Perform a vibration analysis using the handheld accelerometer; baseline readings must not exceed 0.15 in/s peak velocity. ";
-                step += $"Record the ambient temperature and humidity levels, as these environmental factors can significantly impact the operational tolerances of the {equipmentName}. ";
-                step += $"Cross-reference the serial number with the historical fault database to identify any recurring failure patterns specific to this unit. ";
-                
-                sb.AppendLine(step);
-                currentWords += step.Split(' ').Length;
-            }
-            sb.AppendLine();
-        }
-        
-        return sb.ToString();
-    }
         private async Task SeedUsersAsync(CancellationToken cancellationToken)
     {
         if (await _context.Users.AnyAsync(cancellationToken))
