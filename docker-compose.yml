@@ -1,3 +1,15 @@
+# EquipFlow local stack.
+#
+# Design rules for this file:
+#   * No env_file. The stack must start from a clean clone with no .env present.
+#     Everything the containers need is set here.
+#   * Every LLM setting uses the one config root, Llm__, which is what the API binds.
+#   * Ollama is reached as http://ollama:11434 from inside a container, never localhost.
+#
+# Start:        docker compose up -d
+# Seed corpus:  docker compose --profile tools run --rm seed
+# Stop:         docker compose down
+
 services:
   db:
     image: pgvector/pgvector:pg18
@@ -9,6 +21,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
+      # PostgreSQL 18 keeps its cluster under /var/lib/postgresql, not .../data.
       - postgres_data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U equipflow -d equipflow"]
@@ -17,7 +30,6 @@ services:
       retries: 5
     restart: unless-stopped
 
-  # NEW: Canonical Ollama service for offline-first embeddings
   ollama:
     image: ollama/ollama:latest
     container_name: equipflow-ollama
@@ -27,18 +39,31 @@ services:
       - ollama_data:/root/.ollama
     restart: unless-stopped
 
-  # NEW: Init container to pull the required 1024-dim model
+  # Pulls the models the API needs. Runs once and exits.
+  # OLLAMA_HOST is mandatory here: this container has no server of its own, so the ollama CLI
+  # would otherwise try http://127.0.0.1:11434 and fail with "could not connect to ollama".
   ollama-init:
     image: ollama/ollama:latest
+    container_name: equipflow-ollama-init
     depends_on:
       - ollama
+    environment:
+      OLLAMA_HOST: http://ollama:11434
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        echo "Waiting for Ollama server to start..."
-        sleep 5
-        echo "Pulling mxbai-embed-large (1024 dims)..."
+        set -e
+        echo "Waiting for the Ollama server..."
+        for i in $(seq 1 60); do
+          if ollama list >/dev/null 2>&1; then break; fi
+          sleep 2
+        done
+        echo "Pulling mxbai-embed-large (1024 dims, required by the schema)..."
         ollama pull mxbai-embed-large
+        echo "Pulling qwen2.5:7b-instruct (chat model, about 4.7 GB)..."
+        ollama pull qwen2.5:7b-instruct
+        echo "Models ready:"
+        ollama list
     restart: "no"
 
   api:
@@ -46,16 +71,23 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: equipflow-api
-    env_file:
-      - .env
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:5000
       ConnectionStrings__DefaultConnection: Host=db;Port=5432;Database=equipflow;Username=equipflow;Password=equipflow_password
-      # FIXED: Point to the internal Ollama service, not host.docker.internal
+      # LLM: one root, Llm:. BaseUrl must be the service name, not localhost.
+      Llm__DefaultProvider: Ollama
+      Llm__FallbackProvider: Mock
       Llm__Ollama__BaseUrl: http://ollama:11434
+      Llm__Ollama__Model: qwen2.5:7b-instruct
       Llm__Ollama__EmbeddingModel: mxbai-embed-large
-      DefaultLlmProvider: Ollama
+      # Leave the OpenAI key empty for a zero-config run. The API detects that and keeps
+      # the chain on Ollama -> Mock instead of failing on a missing key.
+      Llm__OpenAI__ApiKey: ""
+      # CORS: the Angular dev server, plus your deployed origin once you have one.
+      Cors__AllowedOrigins__0: http://localhost:4200
+      Cors__AllowedOrigins__1: http://localhost:8080
+      Jwt__Key: local-dev-only-signing-key-change-me-48-chars-minimum
     ports:
       - "5000:5000"
     depends_on:
@@ -64,26 +96,32 @@ services:
       ollama-init:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      # /health/live only checks that the process is up. /health includes the LLM probe,
+      # which is slow on CPU inference and would flap the container to unhealthy.
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health/live"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 20s # Increased to allow Ollama model loading time
+      start_period: 40s
     restart: unless-stopped
 
+  # One-shot corpus + seed runner. Not started by `up`; run it explicitly:
+  #   docker compose --profile tools run --rm seed
   seed:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: equipflow-seed
-    env_file:
-      - .env
     command: ["--seed"]
     environment:
       ASPNETCORE_ENVIRONMENT: Development
-      ConnectionStrings__DefaultConnection: Host=db;Port=5432;Database=equipflow;Username=equipflow;Password=equipflow_password
-      Llm__Ollama__BaseUrl: http://ollama:11434
       SEED_MODE: "true"
+      ConnectionStrings__DefaultConnection: Host=db;Port=5432;Database=equipflow;Username=equipflow;Password=equipflow_password
+      Llm__DefaultProvider: Ollama
+      Llm__Ollama__BaseUrl: http://ollama:11434
+      Llm__Ollama__Model: qwen2.5:7b-instruct
+      Llm__Ollama__EmbeddingModel: mxbai-embed-large
+      Jwt__Key: local-dev-only-signing-key-change-me-48-chars-minimum
     depends_on:
       db:
         condition: service_healthy

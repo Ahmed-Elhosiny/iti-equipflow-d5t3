@@ -1,4 +1,10 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <!-- Seed corpus: each .md file carries its own front matter and is loaded by SeedDocumentLoader. -->
+    <None Remove="Persistence\SeedData\*.md" />
+    <EmbeddedResource Include="Persistence\SeedData\*.md" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Application\EquipFlow.Application.csproj" />

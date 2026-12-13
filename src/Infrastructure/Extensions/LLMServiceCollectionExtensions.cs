@@ -11,6 +11,12 @@ public static class LLMServiceCollectionExtensions
     /// <summary>
     /// Registers the configured LLM providers and their supporting services.
     /// </summary>
+    /// <remarks>
+    /// Every provider option binds from a single root section, <c>Llm</c>, so the same keys work
+    /// from appsettings.json, from environment variables (Llm__Ollama__BaseUrl) and from
+    /// docker-compose. Do not add a second binding root: a provider that binds top-level while the
+    /// configuration nests under Llm silently falls back to its defaults (localhost URLs).
+    /// </remarks>
     /// <param name="services">The service collection to configure.</param>
     /// <param name="configuration">The application configuration.</param>
     /// <returns>The configured service collection.</returns>
@@ -20,9 +26,9 @@ public static class LLMServiceCollectionExtensions
     {
         services.AddHttpClient();
         services.Configure<Application.Options.OpenAIOptions>(
-            configuration.GetSection("OpenAI"));
+            configuration.GetSection("Llm:OpenAI"));
         services.Configure<Application.Options.OllamaOptions>(
-            configuration.GetSection("Ollama"));
+            configuration.GetSection("Llm:Ollama"));
         services.AddKeyedSingleton<Application.Ports.LLM.ILLMGenerationPort, Infrastructure.LLM.MockLLMGenerationAdapter>("Mock");
         services.AddKeyedSingleton<Application.Ports.LLM.ILLMGenerationPort, Infrastructure.LLM.OpenAILLMGenerationAdapter>("OpenAI");
         services.AddKeyedSingleton<Application.Ports.LLM.ILLMGenerationPort, Infrastructure.LLM.OllamaLLMGenerationAdapter>("Ollama");
