@@ -2,6 +2,8 @@ using System.Security.Claims;
 using System.Text.Json;
 using EquipFlow.Application.Agentic.Abstractions;
 using EquipFlow.Application.Conversations.Commands;
+using EquipFlow.Application.Conversations.Queries;
+using EquipFlow.Application.Conversations.Queries.Dtos;
 using EquipFlow.Application.Options;
 using EquipFlow.Application.Ports;
 using EquipFlow.Application.Prompts;
@@ -22,11 +24,15 @@ public static class ChatEndpoints
             .WithName("AskManualQuestion")
             .WithTags("Chat")
             .WithSummary("Answer a question using retrieved plant-manual passages")
-            .RequireAuthorization()
+            .RequireAuthorization(policy => policy.RequireRole(
+                "Technician",
+                "Engineer",
+                "Manager"))
             .RequireRateLimiting("fixed_ai")
             .Produces<ChatAskResponse>(StatusCodes.Status200OK)
             .Produces<BudgetRefusalDto>(StatusCodes.Status402PaymentRequired)
-            .Produces(StatusCodes.Status401Unauthorized);
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden);
 
         return endpoints;
     }
@@ -56,11 +62,42 @@ public static class ChatEndpoints
             });
         }
 
+        ConversationDto? conversation = null;
+        if (request.ConversationId.HasValue)
+        {
+            try
+            {
+                conversation = await sender.Send(
+                    new GetConversationByIdQuery(request.ConversationId.Value, userId),
+                    cancellationToken);
+            }
+            catch (InvalidOperationException)
+            {
+                return Results.NotFound();
+            }
+        }
+
         var searchResult = await sender.Send(
             new SearchDocumentsQuery(request.Question),
             cancellationToken);
 
-        if (searchResult.IsRefusal || searchResult.Results.Count == 0)
+        if (HasPassages(searchResult) is false)
+        {
+            var previousQuestion = conversation?.Messages
+                .Where(message => string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(message => message.CreatedAtUtc)
+                .Select(message => message.Content)
+                .LastOrDefault(content => !string.IsNullOrWhiteSpace(content));
+
+            if (!string.IsNullOrWhiteSpace(previousQuestion))
+            {
+                searchResult = await sender.Send(
+                    new SearchDocumentsQuery($"{previousQuestion} {request.Question}"),
+                    cancellationToken);
+            }
+        }
+
+        if (HasPassages(searchResult) is false)
         {
             return Results.Ok(searchResult.IsRefusal
                 ? searchResult
@@ -71,8 +108,22 @@ public static class ChatEndpoints
         var evidence = string.Join(
             "\n\n",
             searchResult.Results.Select((passage, index) => $"[Passage {index + 1}]\n{passage.Content}"));
+        var priorTurns = conversation is null
+            ? "(none)"
+            : string.Join(
+                "\n",
+                conversation.Messages
+                    .OrderBy(message => message.CreatedAtUtc)
+                    .TakeLast(6)
+                    .Select(message => message.Role.ToLowerInvariant() switch
+                    {
+                        "user" => $"Question: {message.Content}",
+                        "assistant" => $"Answer: {message.Content}",
+                        _ => null
+                    })
+                    .Where(turn => turn is not null));
         var promptTemplate = AgentPromptTemplates.ManualQuestionAnswerPrompt;
-        var prompt = string.Format(promptTemplate.UserPromptTemplate, request.Question, evidence);
+        var prompt = string.Format(promptTemplate.UserPromptTemplate, priorTurns, request.Question, evidence);
         var estimatedTokens = tokenEstimator.EstimateTokens(
             $"{promptTemplate.SystemPrompt}\n{prompt}");
 
@@ -184,6 +235,9 @@ public static class ChatEndpoints
             }
         }
     }
+
+    private static bool HasPassages(SearchDocumentsQueryResult result) =>
+        !result.IsRefusal && result.Results.Count > 0;
 }
 
 public sealed record ChatAskRequest(string Question, Guid? ConversationId = null);
