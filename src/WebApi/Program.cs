@@ -384,6 +384,7 @@ app.MapAuthEndpoints();
 app.MapCostGovernorEndpoints();
 app.MapDocumentsEndpoints();
 app.MapSearchEndpoints();
+app.MapChatEndpoints();
 app.MapAiEndpoints();
 app.MapEquipmentEndpoints();
 app.MapMaintenanceEndpoints(); 
