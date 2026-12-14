@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using EquipFlow.Application.Agentic.Abstractions;
 using EquipFlow.Application.Conversations.Commands;
+using EquipFlow.Application.Conversations.Queries;
+using EquipFlow.Application.Conversations.Queries.Dtos;
 using EquipFlow.Application.Search.Queries;
 using EquipFlow.Domain.Search;
 using EquipFlow.WebApi.IntegrationTests;
@@ -38,7 +40,7 @@ public sealed class ChatAskEndpointTests
         var body = await response.Content.ReadFromJsonAsync<AskResponse>();
         body.Should().NotBeNull();
         body!.ConversationId.Should().Be(ConversationId);
-        body.Answer.Should().Be("Isolate the pump, then inspect the hydraulic lines.");
+        body.Answer.Should().Be("Based on the retrieved passages, inspect the pump for vibration.");
         body.Citations.Should().ContainSingle().Which.Should().Be(
             new AskCitation("Pump Maintenance Manual", "Hydraulics", 12));
 
@@ -94,6 +96,97 @@ public sealed class ChatAskEndpointTests
     }
 
     [Fact]
+    public async Task Ask_FollowUpUsesRecentConversationForContextAndRetriesSearchWithPreviousQuestion()
+    {
+        using var factory = new ChatAskWebApplicationFactory();
+        factory.SeedMessage("user", "Earliest question that should be dropped");
+        factory.SeedMessage("assistant", "Earliest answer that should be dropped");
+        factory.SeedMessage("user", "Older pump question");
+        factory.SeedMessage("assistant", "Older pump answer");
+        factory.SeedMessage("user", "Another older question");
+        factory.SeedMessage("assistant", "Another older answer");
+        using var client = factory.CreateClient();
+
+        using var firstRequest = CreateRequest("Why does the pump vibrate?", ConversationId);
+        using var firstResponse = await client.SendAsync(firstRequest);
+        firstResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var followUpRequest = CreateRequest("and what about the seal?", ConversationId);
+        using var followUpResponse = await client.SendAsync(followUpRequest);
+
+        followUpResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var responseBody = await followUpResponse.Content.ReadFromJsonAsync<AskResponse>();
+        responseBody!.Answer.Should().Be("For the pump's seal, inspect it for wear.");
+
+        var searches = factory.Sender.ReceivedCalls()
+            .Select(call => call.GetArguments().FirstOrDefault())
+            .OfType<SearchDocumentsQuery>()
+            .Select(query => query.QueryText)
+            .ToArray();
+        searches.Should().ContainInOrder(
+            "Why does the pump vibrate?",
+            "and what about the seal?",
+            "Why does the pump vibrate? and what about the seal?");
+
+        var completions = factory.ModelProvider.ReceivedCalls()
+            .Select(call => call.GetArguments().FirstOrDefault())
+            .OfType<CompletionRequest>()
+            .ToArray();
+        completions.Should().HaveCount(2);
+        var followUpPrompt = completions[1].Prompt;
+        followUpPrompt.Should().Contain("Prior conversation (context only; not evidence):");
+        followUpPrompt.Should().Contain("Question: Why does the pump vibrate?");
+        followUpPrompt.Should().Contain("Answer: Based on the retrieved passages, inspect the pump for vibration.");
+        followUpPrompt.Should().NotContain("Earliest question that should be dropped");
+        followUpPrompt.Should().Contain("Retrieved manual passages (the only evidence for the answer):");
+        followUpPrompt.Should().Contain("and what about the seal?");
+        var priorSection = followUpPrompt.Split("Current question:", StringSplitOptions.None)[0];
+        var priorMessageCount = priorSection.Split('\n')
+            .Count(line => line.StartsWith("Question: ", StringComparison.Ordinal)
+                || line.StartsWith("Answer: ", StringComparison.Ordinal));
+        priorMessageCount.Should().BeLessThanOrEqualTo(6);
+        completions[1].SystemPrompt.Should().Contain("only source");
+        completions[1].SystemPrompt.Should().Contain("not evidence");
+    }
+
+    [Fact]
+    public async Task Ask_WithConversationOwnedByAnotherUser_ReturnsNotFound()
+    {
+        using var factory = new ChatAskWebApplicationFactory
+        {
+            ConversationBelongsToAnotherUser = true
+        };
+        using var client = factory.CreateClient();
+        using var request = CreateRequest("How do I inspect the pump?", ConversationId);
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        factory.Sender.ReceivedCalls()
+            .Select(call => call.GetArguments().FirstOrDefault())
+            .OfType<SearchDocumentsQuery>()
+            .Should().BeEmpty();
+        factory.ModelProvider.ReceivedCalls().Should().BeEmpty();
+        factory.Sender.ReceivedCalls()
+            .Select(call => call.GetArguments().FirstOrDefault())
+            .OfType<AppendConversationMessageCommand>()
+            .Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Ask_WithSupervisorRole_ReturnsForbidden()
+    {
+        using var factory = new ChatAskWebApplicationFactory();
+        using var client = factory.CreateClient();
+        using var request = CreateRequest("How do I inspect the pump?", role: "Supervisor");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        factory.Sender.ReceivedCalls().Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Ask_WithoutRelevantPassages_ReturnsSearchRefusalWithoutCallingModelOrStoringMessages()
     {
         using var factory = new ChatAskWebApplicationFactory();
@@ -139,13 +232,16 @@ public sealed class ChatAskEndpointTests
             .Should().BeEmpty();
     }
 
-    private static HttpRequestMessage CreateRequest(string question)
+    private static HttpRequestMessage CreateRequest(
+        string question,
+        Guid? conversationId = null,
+        string role = "Engineer")
     {
         var request = new HttpRequestMessage(HttpMethod.Post, "/api/chat/ask")
         {
-            Content = JsonContent.Create(new { question })
+            Content = JsonContent.Create(new { question, conversationId })
         };
-        request.Headers.Add(TestAuthHandler.RoleHeader, "Engineer");
+        request.Headers.Add(TestAuthHandler.RoleHeader, role);
         return request;
     }
 
@@ -163,6 +259,9 @@ public sealed class ChatAskWebApplicationFactory : WebApplicationFactory<Program
     private readonly ISender sender = Substitute.For<ISender>();
     private readonly ILLMProvider modelProvider = Substitute.For<ILLMProvider>();
     private readonly ICostGovernor costGovernor = Substitute.For<ICostGovernor>();
+    private readonly List<ConversationMessageDto> messages = [];
+
+    public bool ConversationBelongsToAnotherUser { get; set; }
 
     public ISender Sender => sender;
 
@@ -170,10 +269,18 @@ public sealed class ChatAskWebApplicationFactory : WebApplicationFactory<Program
 
     public ICostGovernor CostGovernor => costGovernor;
 
+    public void SeedMessage(string role, string content) =>
+        messages.Add(new ConversationMessageDto(
+            Guid.NewGuid(),
+            role,
+            content,
+            null,
+            DateTimeOffset.UtcNow.AddSeconds(messages.Count)));
+
     public ChatAskWebApplicationFactory()
     {
         sender.Send(Arg.Any<SearchDocumentsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.Arg<SearchDocumentsQuery>().QueryText == "uncovered question"
+            .Returns(call => call.Arg<SearchDocumentsQuery>().QueryText is "uncovered question" or "and what about the seal?"
                 ? SearchDocumentsQueryResult.Refused("No sufficiently relevant documents found.")
                 : SearchDocumentsQueryResult.Success(
                 [
@@ -191,10 +298,39 @@ public sealed class ChatAskWebApplicationFactory : WebApplicationFactory<Program
         sender.Send(Arg.Any<StartConversationCommand>(), Arg.Any<CancellationToken>())
             .Returns(ConversationId);
         sender.Send(Arg.Any<AppendConversationMessageCommand>(), Arg.Any<CancellationToken>())
-            .Returns(_ => Guid.NewGuid());
+            .Returns(call =>
+            {
+                var command = call.Arg<AppendConversationMessageCommand>();
+                messages.Add(new ConversationMessageDto(
+                    Guid.NewGuid(),
+                    command.Role,
+                    command.Content,
+                    command.Metadata,
+                    DateTimeOffset.UtcNow.AddSeconds(messages.Count)));
+                return Guid.NewGuid();
+            });
+        sender.Send(Arg.Any<GetConversationByIdQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                if (ConversationBelongsToAnotherUser)
+                {
+                    throw new InvalidOperationException("Conversation not found.");
+                }
+
+                var query = call.Arg<GetConversationByIdQuery>();
+                return new ConversationDto(
+                    query.ConversationId,
+                    "Pump questions",
+                    "integration-test-user",
+                    DateTimeOffset.UtcNow,
+                    DateTimeOffset.UtcNow,
+                    messages.ToArray());
+            });
         modelProvider.CompleteAsync(Arg.Any<CompletionRequest>(), Arg.Any<CancellationToken>())
-            .Returns(new CompletionResult(
-                "Isolate the pump, then inspect the hydraulic lines.",
+            .Returns(call => new CompletionResult(
+                call.Arg<CompletionRequest>().Prompt.Contains("and what about the seal?", StringComparison.Ordinal)
+                    ? "For the pump's seal, inspect it for wear."
+                    : "Based on the retrieved passages, inspect the pump for vibration.",
                 new TokenUsage(20, 10)));
         costGovernor.EstimateAndReserveAsync(
                 Arg.Any<string>(),
