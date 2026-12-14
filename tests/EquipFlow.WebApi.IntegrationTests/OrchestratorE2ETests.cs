@@ -336,6 +336,7 @@ public sealed class TestAuthHandler(
 {
     public const string TestScheme = "Test";
     public const string RoleHeader = "X-Test-Role";
+    public const string UserIdHeader = "X-Test-User-Id";
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
@@ -348,7 +349,9 @@ public sealed class TestAuthHandler(
         {
             new System.Security.Claims.Claim(
                 System.Security.Claims.ClaimTypes.NameIdentifier,
-                "00000000-0000-0000-0000-000000000001"),
+                Request.Headers.TryGetValue(UserIdHeader, out var userId)
+                    ? userId.ToString()
+                    : "00000000-0000-0000-0000-000000000001"),
             new System.Security.Claims.Claim(
                 System.Security.Claims.ClaimTypes.Role,
                 Request.Headers[RoleHeader].ToString())

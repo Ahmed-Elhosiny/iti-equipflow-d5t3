@@ -27,4 +27,10 @@ public class BudgetIncreaseRequestRepository(EquipFlowDbContext context) : IBudg
             .Where(r => r.Status == BudgetRequestStatus.Pending)
             .OrderByDescending(r => r.CreatedAt)
             .ToListAsync(ct);
+
+    public async Task<IReadOnlyList<BudgetIncreaseRequest>> GetByUserIdAsync(Guid userId, CancellationToken ct) =>
+        await context.BudgetIncreaseRequests
+            .Where(r => r.UserId == userId)
+            .OrderByDescending(r => r.CreatedAt)
+            .ToListAsync(ct);
 }

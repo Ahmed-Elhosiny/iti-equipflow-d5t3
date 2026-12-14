@@ -40,6 +40,10 @@ public static class CostGovernorEndpoints
             .WithName("RequestBudgetIncrease")
             .RequireAuthorization();
 
+        endpoints.MapGet("/api/budgets/me/increase-requests", GetMyBudgetIncreaseRequests)
+            .WithName("GetMyBudgetIncreaseRequests")
+            .RequireAuthorization();
+
         endpoints.MapPost("/api/budgets/increase-requests/{id}/review", ReviewBudgetRequest)
             .WithName("ReviewBudgetRequest")
             .RequireAuthorization(policy => policy.RequireRole("Supervisor", "Manager"));
@@ -105,6 +109,20 @@ public static class CostGovernorEndpoints
         
         var id = await sender.Send(new RequestBudgetIncreaseCommand(userId.Value, req.Amount, req.Reason), cancellationToken);
         return TypedResults.Ok(new { RequestId = id });
+    }
+
+    private static async Task<IResult> GetMyBudgetIncreaseRequests(
+        HttpContext httpContext,
+        ISender sender,
+        CancellationToken cancellationToken)
+    {
+        var userId = httpContext.User.GetUserId();
+        if (!userId.HasValue) return TypedResults.Unauthorized();
+
+        var requests = await sender.Send(
+            new GetMyBudgetIncreaseRequestsQuery(userId.Value),
+            cancellationToken);
+        return TypedResults.Ok(requests);
     }
     
     /// <summary>
