@@ -1,4 +1,5 @@
 ﻿using EquipFlow.Application.Conversations.Ports;
+using EquipFlow.Application.Conversations.Queries.Dtos;
 using EquipFlow.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,11 +15,18 @@ public sealed class ConversationRepository(EquipFlowDbContext context) : IConver
             .FirstOrDefaultAsync(c => c.Id == conversationId, cancellationToken);
     }
 
-    public async Task<IReadOnlyList<Conversation>> GetByUserIdAsync(string userId, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<ConversationSummaryDto>> GetByUserIdAsync(
+        string userId,
+        CancellationToken cancellationToken = default)
     {
         return await context.Conversations
             .Where(c => c.UserId == userId)
             .OrderByDescending(c => c.UpdatedAtUtc)
+            .Select(c => new ConversationSummaryDto(
+                c.Id,
+                c.Title,
+                c.UpdatedAtUtc,
+                c.Messages.Count))
             .ToListAsync(cancellationToken);
     }
 
