@@ -8,4 +8,5 @@ public interface IBudgetIncreaseRequestRepository
     Task<BudgetIncreaseRequest?> GetByIdAsync(Guid id, CancellationToken ct);
     Task UpdateAsync(BudgetIncreaseRequest request, CancellationToken ct);
     Task<IReadOnlyList<BudgetIncreaseRequest>> GetPendingAsync(CancellationToken ct);
+    Task<IReadOnlyList<BudgetIncreaseRequest>> GetByUserIdAsync(Guid userId, CancellationToken ct);
 }
