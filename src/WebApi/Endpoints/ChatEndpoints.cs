@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using EquipFlow.Application.Agentic.Abstractions;
 using EquipFlow.Application.Conversations.Commands;
 using EquipFlow.Application.Conversations.Queries;
@@ -225,20 +226,17 @@ public static class ChatEndpoints
             }
             reservationSettled = true;
 
+            var (answer, citations, isRefusal, refusalReason) = ParseAnswer(
+                completion.Text,
+                searchResult);
             var conversationId = request.ConversationId
                 ?? await sender.Send(
                     new StartConversationCommand(
                         userId,
                         request.Question[..Math.Min(50, request.Question.Length)]),
                     cancellationToken);
-            var citations = searchResult.Results
-                .Select(result => new ChatAskCitation(
-                    result.Citation.DocumentTitle,
-                    result.Citation.Section,
-                    result.Citation.Page))
-                .ToArray();
             var metadata = JsonSerializer.Serialize(
-                new { citations },
+                new { citations, isRefusal, refusalReason },
                 JsonSerializerOptions.Web);
             try
             {
@@ -254,7 +252,7 @@ public static class ChatEndpoints
                         conversationId,
                         userId,
                         "assistant",
-                        completion.Text,
+                        answer,
                         metadata),
                     cancellationToken);
             }
@@ -263,7 +261,12 @@ public static class ChatEndpoints
                 return Results.NotFound();
             }
 
-            return Results.Ok(new ChatAskResponse(conversationId, completion.Text, citations));
+            return Results.Ok(new ChatAskResponse(
+                conversationId,
+                answer,
+                citations,
+                isRefusal,
+                refusalReason));
         }
         finally
         {
@@ -276,6 +279,64 @@ public static class ChatEndpoints
 
     private static bool HasPassages(SearchDocumentsQueryResult result) =>
         !result.IsRefusal && result.Results.Count > 0;
+
+    private static (string Answer, ChatAskCitation[] Citations, bool IsRefusal, string? RefusalReason) ParseAnswer(
+        string answer,
+        SearchDocumentsQueryResult searchResult)
+    {
+        var lines = answer.Split('\n');
+        var sourcesLineIndex = Array.FindLastIndex(lines, line => !string.IsNullOrWhiteSpace(line));
+        if (sourcesLineIndex < 0)
+        {
+            return (answer, [], false, null);
+        }
+
+        var sourcesLine = lines[sourcesLineIndex].TrimEnd('\r');
+        const string sourcesPrefix = "Sources:";
+        if (!sourcesLine.StartsWith(sourcesPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return (answer, [], false, null);
+        }
+
+        var lineStart = lines
+            .Take(sourcesLineIndex)
+            .Sum(line => line.Length + 1);
+        var answerWithoutSources = answer[..lineStart].TrimEnd('\r', '\n');
+        var sourceList = sourcesLine[sourcesPrefix.Length..].Trim();
+        const string refusalReason = "The retrieved passages do not contain an answer to this question.";
+        if (string.Equals(sourceList, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            return (answerWithoutSources, [], true, refusalReason);
+        }
+
+        var citations = new List<ChatAskCitation>(3);
+        var seenCitations = new HashSet<(string DocumentTitle, string? Section, int? Page)>();
+        foreach (Match match in Regex.Matches(sourcesLine[sourcesPrefix.Length..], @"-?\d+"))
+        {
+            if (!int.TryParse(match.Value, out var passageNumber)
+                || passageNumber < 1
+                || passageNumber > searchResult.Results.Count)
+            {
+                continue;
+            }
+
+            var citation = searchResult.Results[passageNumber - 1].Citation;
+            var key = (citation.DocumentTitle, citation.Section, citation.Page);
+            if (seenCitations.Add(key))
+            {
+                citations.Add(new ChatAskCitation(
+                    citation.DocumentTitle,
+                    citation.Section,
+                    citation.Page));
+                if (citations.Count == 3)
+                {
+                    break;
+                }
+            }
+        }
+
+        return (answerWithoutSources, citations.ToArray(), false, null);
+    }
 }
 
 public sealed record ChatAskRequest(string Question, Guid? ConversationId = null);

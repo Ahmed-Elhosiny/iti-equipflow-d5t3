@@ -82,6 +82,173 @@ public sealed class ChatAskEndpointTests
     }
 
     [Fact]
+    public async Task Ask_UsesOnlyNamedSources_DeduplicatesAndPersistsTheSameCitations()
+    {
+        using var factory = new ChatAskWebApplicationFactory
+        {
+            CompletionText = "Lock out the pump before inspection.\nSources: 2, 3, 4",
+            SearchResults =
+            [
+                CreatePassage("Pump Maintenance Manual", "Operations", 1),
+                CreatePassage("LOTO-001", "Energy isolation", 2),
+                CreatePassage("LOTO-001", "Energy isolation", 2),
+                CreatePassage("Pump Maintenance Manual", "Isolation", 12),
+                CreatePassage("Air Compressor Manual", "Maintenance", 7)
+            ]
+        };
+        using var client = factory.CreateClient();
+        using var request = CreateRequest("How do I isolate the pump before working on it?");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<AskResponse>();
+        body.Should().NotBeNull();
+        body!.Answer.Should().Be("Lock out the pump before inspection.");
+        body.Answer.Should().NotContain("Sources:");
+        body.IsRefusal.Should().BeFalse();
+        body.RefusalReason.Should().BeNull();
+        body.Citations.Should().Equal(
+            new AskCitation("LOTO-001", "Energy isolation", 2),
+            new AskCitation("Pump Maintenance Manual", "Isolation", 12));
+
+        var assistantMessage = factory.Sender.ReceivedCalls()
+            .Select(call => call.GetArguments().FirstOrDefault())
+            .OfType<AppendConversationMessageCommand>()
+            .Single(command => command.Role == "assistant");
+        assistantMessage.Content.Should().Be(body.Answer);
+        using var storedMetadata = JsonDocument.Parse(assistantMessage.Metadata!);
+        storedMetadata.RootElement.GetProperty("citations").Deserialize<AskCitation[]>(
+            JsonSerializerOptions.Web)
+            .Should().Equal(body.Citations);
+
+        using var reloadRequest = new HttpRequestMessage(
+            HttpMethod.Get,
+            $"/api/conversations/{body.ConversationId}");
+        reloadRequest.Headers.Add(TestAuthHandler.RoleHeader, "Engineer");
+        using var reloadResponse = await client.SendAsync(reloadRequest);
+        reloadResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var reloaded = JsonDocument.Parse(await reloadResponse.Content.ReadAsStringAsync());
+        var reloadedAssistant = reloaded.RootElement.GetProperty("messages")
+            .EnumerateArray()
+            .Single(message => message.GetProperty("role").GetString() == "assistant");
+        reloadedAssistant.GetProperty("content").GetString().Should().Be(body.Answer);
+        using var reloadedMetadata = JsonDocument.Parse(
+            reloadedAssistant.GetProperty("metadata").GetString()!);
+        reloadedMetadata.RootElement.GetProperty("citations").Deserialize<AskCitation[]>(
+            JsonSerializerOptions.Web)
+            .Should().Equal(body.Citations);
+        reloadedMetadata.RootElement.GetProperty("isRefusal").GetBoolean().Should().BeFalse();
+        reloadedMetadata.RootElement.GetProperty("refusalReason").ValueKind
+            .Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task Ask_CapsCitationsAtThreeAndIgnoresOutOfRangePassageNumbers()
+    {
+        using var factory = new ChatAskWebApplicationFactory
+        {
+            CompletionText = "Relevant answer.\nsources: -4, 0, 1, 2, 3, 4, 99",
+            SearchResults =
+            [
+                CreatePassage("Manual 1", "Section", 1),
+                CreatePassage("Manual 2", "Section", 2),
+                CreatePassage("Manual 3", "Section", 3),
+                CreatePassage("Manual 4", "Section", 4)
+            ]
+        };
+        using var client = factory.CreateClient();
+        using var request = CreateRequest("Question answered by several passages?");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<AskResponse>();
+        body!.Citations.Should().Equal(
+            new AskCitation("Manual 1", "Section", 1),
+            new AskCitation("Manual 2", "Section", 2),
+            new AskCitation("Manual 3", "Section", 3));
+    }
+
+    [Theory]
+    [InlineData("Sources: none")]
+    [InlineData("Sources:  NoNe  ")]
+    public async Task Ask_WhenModelReportsNoSources_ReturnsAndPersistsARefusal(string sourcesLine)
+    {
+        using var factory = new ChatAskWebApplicationFactory
+        {
+            CompletionText = $"The passages do not answer that.\n{sourcesLine}"
+        };
+        using var client = factory.CreateClient();
+        using var request = CreateRequest("What is not in the manual?");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<AskResponse>();
+        body!.IsRefusal.Should().BeTrue();
+        body.RefusalReason.Should().Be(
+            "The retrieved passages do not contain an answer to this question.");
+        body!.Citations.Should().BeEmpty();
+        body.Answer.Should().Be("The passages do not answer that.");
+        body.Answer.Should().NotContain("Sources:");
+
+        using var reloadRequest = new HttpRequestMessage(
+            HttpMethod.Get,
+            $"/api/conversations/{body.ConversationId}");
+        reloadRequest.Headers.Add(TestAuthHandler.RoleHeader, "Engineer");
+        using var reloadResponse = await client.SendAsync(reloadRequest);
+        reloadResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var reloaded = JsonDocument.Parse(await reloadResponse.Content.ReadAsStringAsync());
+        var reloadedAssistant = reloaded.RootElement.GetProperty("messages")
+            .EnumerateArray()
+            .Single(message => message.GetProperty("role").GetString() == "assistant");
+        using var storedMetadata = JsonDocument.Parse(
+            reloadedAssistant.GetProperty("metadata").GetString()!);
+        storedMetadata.RootElement.GetProperty("isRefusal").GetBoolean().Should().BeTrue();
+        storedMetadata.RootElement.GetProperty("refusalReason").GetString()
+            .Should().Be(body.RefusalReason);
+        storedMetadata.RootElement.GetProperty("citations").GetArrayLength().Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData("The passages do not answer that.\nI used the first passage.", "The passages do not answer that.\nI used the first passage.")]
+    [InlineData("The passages do not answer that.\nSources: 99, -1", "The passages do not answer that.")]
+    public async Task Ask_WithoutAnyValidNamedPassages_DoesNotMarkARefusal(
+        string completionText,
+        string expectedAnswer)
+    {
+        using var factory = new ChatAskWebApplicationFactory
+        {
+            CompletionText = completionText
+        };
+        using var client = factory.CreateClient();
+        using var request = CreateRequest("What is not in the manual?");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<AskResponse>();
+        body!.IsRefusal.Should().BeFalse();
+        body.RefusalReason.Should().BeNull();
+        body.Citations.Should().BeEmpty();
+        body.Answer.Should().Be(expectedAnswer);
+    }
+
+    private static SearchResult CreatePassage(string documentTitle, string section, int page) =>
+        SearchResult.Create(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            $"Passage for {documentTitle}, {section}, page {page}.",
+            0.9,
+            1,
+            EquipFlow.Domain.Search.Citation.Create(
+                Guid.NewGuid(),
+                documentTitle,
+                page,
+                section));
+
+    [Fact]
     public async Task Ask_WithoutAuthentication_ReturnsUnauthorized()
     {
         using var factory = new ChatAskWebApplicationFactory();
@@ -337,7 +504,9 @@ public sealed class ChatAskEndpointTests
     private sealed record AskResponse(
         Guid ConversationId,
         string Answer,
-        IReadOnlyList<AskCitation> Citations);
+        IReadOnlyList<AskCitation> Citations,
+        bool IsRefusal,
+        string? RefusalReason);
 
     private sealed record AskCitation(string DocumentTitle, string? Section, int? Page);
 }
@@ -357,6 +526,10 @@ public sealed class ChatAskWebApplicationFactory : WebApplicationFactory<Program
     public bool UseMockModelProvider { get; set; }
 
     public bool FailSearch { get; set; }
+
+    public string? CompletionText { get; set; }
+
+    public IReadOnlyList<SearchResult>? SearchResults { get; set; }
 
     public ISender Sender => sender;
 
@@ -384,7 +557,7 @@ public sealed class ChatAskWebApplicationFactory : WebApplicationFactory<Program
 
                 return call.Arg<SearchDocumentsQuery>().QueryText is "uncovered question" or "and what about the seal?"
                     ? SearchDocumentsQueryResult.Refused("No sufficiently relevant documents found.")
-                    : SearchDocumentsQueryResult.Success(
+                    : SearchDocumentsQueryResult.Success(SearchResults ??
                     [
                         SearchResult.Create(
                             Guid.Parse("11111111-1111-1111-1111-111111111111"),
@@ -447,9 +620,10 @@ public sealed class ChatAskWebApplicationFactory : WebApplicationFactory<Program
                 }
 
                 return new CompletionResult(
-                    call.Arg<CompletionRequest>().Prompt.Contains("and what about the seal?", StringComparison.Ordinal)
-                        ? "For the pump's seal, inspect it for wear."
-                        : "Based on the retrieved passages, inspect the pump for vibration.",
+                    CompletionText
+                    ?? (call.Arg<CompletionRequest>().Prompt.Contains("and what about the seal?", StringComparison.Ordinal)
+                        ? "For the pump's seal, inspect it for wear.\nSources: 1"
+                        : "Based on the retrieved passages, inspect the pump for vibration.\nSources: 1"),
                     new TokenUsage(20, 10));
             });
         costGovernor.EstimateAndReserveAsync(
