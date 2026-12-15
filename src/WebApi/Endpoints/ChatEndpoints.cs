@@ -44,6 +44,7 @@ public static class ChatEndpoints
         ILLMProvider modelProvider,
         ICostGovernor costGovernor,
         ITokenEstimator tokenEstimator,
+        ILoggerFactory loggerFactory,
         IOptions<OpenAIOptions> openAiOptions,
         CancellationToken cancellationToken)
     {
@@ -77,32 +78,48 @@ public static class ChatEndpoints
             }
         }
 
-        var searchResult = await sender.Send(
-            new SearchDocumentsQuery(request.Question),
-            cancellationToken);
-
-        if (HasPassages(searchResult) is false)
+        SearchDocumentsQueryResult searchResult;
+        try
         {
-            var previousQuestion = conversation?.Messages
-                .Where(message => string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))
-                .OrderBy(message => message.CreatedAtUtc)
-                .Select(message => message.Content)
-                .LastOrDefault(content => !string.IsNullOrWhiteSpace(content));
+            searchResult = await sender.Send(
+                new SearchDocumentsQuery(request.Question),
+                cancellationToken);
 
-            if (!string.IsNullOrWhiteSpace(previousQuestion))
+            if (HasPassages(searchResult) is false)
             {
-                searchResult = await sender.Send(
-                    new SearchDocumentsQuery($"{previousQuestion} {request.Question}"),
-                    cancellationToken);
+                var previousQuestion = conversation?.Messages
+                    .Where(message => string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(message => message.CreatedAtUtc)
+                    .Select(message => message.Content)
+                    .LastOrDefault(content => !string.IsNullOrWhiteSpace(content));
+
+                if (!string.IsNullOrWhiteSpace(previousQuestion))
+                {
+                    searchResult = await sender.Send(
+                        new SearchDocumentsQuery($"{previousQuestion} {request.Question}"),
+                        cancellationToken);
+                }
             }
+        }
+        catch (HttpRequestException exception)
+        {
+            loggerFactory.CreateLogger(nameof(ChatEndpoints))
+                .LogWarning(exception, "Chat retrieval failed for user {UserId}.", userId);
+            return Results.Problem(
+                statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: "A grounded answer is unavailable.");
         }
 
         if (HasPassages(searchResult) is false)
         {
-            return Results.Ok(searchResult.IsRefusal
-                ? searchResult
-                : SearchDocumentsQueryResult.Refused(
-                    "No sufficiently relevant documents found for the given query."));
+            var refusalReason = searchResult.RefusalReason
+                ?? "No sufficiently relevant documents found for the given query.";
+            return Results.Ok(new ChatAskResponse(
+                Guid.Empty,
+                refusalReason,
+                [],
+                IsRefusal: true,
+                RefusalReason: refusalReason));
         }
 
         var evidence = string.Join(
@@ -155,35 +172,36 @@ public static class ChatEndpoints
         var reservationSettled = false;
         try
         {
-            var conversationId = request.ConversationId
-                ?? await sender.Send(
-                    new StartConversationCommand(
-                        userId,
-                        request.Question[..Math.Min(50, request.Question.Length)]),
-                    cancellationToken);
-
+            CompletionResult completion;
             try
             {
-                await sender.Send(
-                    new AppendConversationMessageCommand(
-                        conversationId,
-                        userId,
-                        "user",
-                        request.Question),
+                completion = await modelProvider.CompleteAsync(
+                    new CompletionRequest(
+                        prompt,
+                        promptTemplate.SystemPrompt,
+                        Model: reservation.ModelName,
+                        Temperature: 0.2f,
+                        MaxTokens: 512,
+                        ReservationId: reservationId.ToString()),
                     cancellationToken);
             }
-            catch (InvalidOperationException)
+            catch (InvalidOperationException exception)
             {
-                return Results.NotFound();
+                loggerFactory.CreateLogger(nameof(ChatEndpoints))
+                    .LogWarning(exception, "Chat completion failed for user {UserId}.", userId);
+                return Results.Problem(
+                    statusCode: StatusCodes.Status503ServiceUnavailable,
+                    title: "A grounded answer is unavailable.");
             }
 
-            var completion = await modelProvider.CompleteAsync(
-                new CompletionRequest(
-                    prompt,
-                    promptTemplate.SystemPrompt,
-                    Model: reservation.ModelName,
-                    Temperature: 0.2f),
-                cancellationToken);
+            if (string.Equals(completion.ProviderName, "Mock", StringComparison.OrdinalIgnoreCase))
+            {
+                loggerFactory.CreateLogger(nameof(ChatEndpoints))
+                    .LogWarning("Refusing mock completion for user {UserId}.", userId);
+                return Results.Problem(
+                    statusCode: StatusCodes.Status503ServiceUnavailable,
+                    title: "A grounded answer is unavailable.");
+            }
 
             var actualUsage = EquipFlow.Domain.Budget.ValueObjects.TokenUsage.FromActual(
                 completion.Usage.InputTokens,
@@ -207,6 +225,12 @@ public static class ChatEndpoints
             }
             reservationSettled = true;
 
+            var conversationId = request.ConversationId
+                ?? await sender.Send(
+                    new StartConversationCommand(
+                        userId,
+                        request.Question[..Math.Min(50, request.Question.Length)]),
+                    cancellationToken);
             var citations = searchResult.Results
                 .Select(result => new ChatAskCitation(
                     result.Citation.DocumentTitle,
@@ -216,14 +240,28 @@ public static class ChatEndpoints
             var metadata = JsonSerializer.Serialize(
                 new { citations },
                 JsonSerializerOptions.Web);
-            await sender.Send(
-                new AppendConversationMessageCommand(
-                    conversationId,
-                    userId,
-                    "assistant",
-                    completion.Text,
-                    metadata),
-                cancellationToken);
+            try
+            {
+                await sender.Send(
+                    new AppendConversationMessageCommand(
+                        conversationId,
+                        userId,
+                        "user",
+                        request.Question),
+                    cancellationToken);
+                await sender.Send(
+                    new AppendConversationMessageCommand(
+                        conversationId,
+                        userId,
+                        "assistant",
+                        completion.Text,
+                        metadata),
+                    cancellationToken);
+            }
+            catch (InvalidOperationException)
+            {
+                return Results.NotFound();
+            }
 
             return Results.Ok(new ChatAskResponse(conversationId, completion.Text, citations));
         }
@@ -245,6 +283,8 @@ public sealed record ChatAskRequest(string Question, Guid? ConversationId = null
 public sealed record ChatAskResponse(
     Guid ConversationId,
     string Answer,
-    IReadOnlyList<ChatAskCitation> Citations);
+    IReadOnlyList<ChatAskCitation> Citations,
+    bool IsRefusal = false,
+    string? RefusalReason = null);
 
 public sealed record ChatAskCitation(string DocumentTitle, string? Section, int? Page);

@@ -77,6 +77,8 @@ public sealed class ChatAskEndpointTests
         completion.SystemPrompt.Should().Contain("only");
         completion.SystemPrompt.Should().Contain("passages");
         completion.SystemPrompt.Should().Contain("general knowledge");
+        completion.ReservationId.Should().NotBeNullOrWhiteSpace();
+        completion.MaxTokens.Should().Be(512);
     }
 
     [Fact]
@@ -197,14 +199,101 @@ public sealed class ChatAskEndpointTests
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        body.RootElement.GetProperty("conversationId").GetGuid().Should().Be(Guid.Empty);
+        body.RootElement.GetProperty("answer").GetString()
+            .Should().Be("No sufficiently relevant documents found.");
+        body.RootElement.GetProperty("citations").GetArrayLength().Should().Be(0);
         body.RootElement.GetProperty("isRefusal").GetBoolean().Should().BeTrue();
         body.RootElement.GetProperty("refusalReason").GetString()
             .Should().Be("No sufficiently relevant documents found.");
-        body.RootElement.GetProperty("results").GetArrayLength().Should().Be(0);
+        body.RootElement.TryGetProperty("results", out _).Should().BeFalse();
         factory.ModelProvider.ReceivedCalls().Should().BeEmpty();
         factory.Sender.ReceivedCalls()
             .Select(call => call.GetArguments().FirstOrDefault())
             .OfType<AppendConversationMessageCommand>()
+            .Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Ask_WhenModelFails_ReturnsCleanErrorWithoutPersistingQuestion()
+    {
+        using var factory = new ChatAskWebApplicationFactory
+        {
+            FailModelProvider = true
+        };
+        using var client = factory.CreateClient();
+        using var request = CreateRequest("How do I service the hydraulic pump?");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        body.GetProperty("title").GetString().Should().Be("A grounded answer is unavailable.");
+        body.TryGetProperty("detail", out _).Should().BeFalse();
+        factory.Sender.ReceivedCalls()
+            .Select(call => call.GetArguments().FirstOrDefault())
+            .OfType<AppendConversationMessageCommand>()
+            .Should().BeEmpty();
+        factory.Sender.ReceivedCalls()
+            .Select(call => call.GetArguments().FirstOrDefault())
+            .OfType<StartConversationCommand>()
+            .Should().BeEmpty();
+        factory.CostGovernor.ReceivedCalls()
+            .Should().Contain(call => call.GetMethodInfo().Name == nameof(ICostGovernor.ReleaseAsync));
+    }
+
+    [Fact]
+    public async Task Ask_WhenOnlyMockFallbackIsAvailable_ReturnsCleanErrorWithoutPersistingQuestion()
+    {
+        using var factory = new ChatAskWebApplicationFactory
+        {
+            UseMockModelProvider = true
+        };
+        using var client = factory.CreateClient();
+        using var request = CreateRequest("How do I service the hydraulic pump?");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        body.GetProperty("title").GetString().Should().Be("A grounded answer is unavailable.");
+        body.TryGetProperty("detail", out _).Should().BeFalse();
+        factory.Sender.ReceivedCalls()
+            .Select(call => call.GetArguments().FirstOrDefault())
+            .OfType<AppendConversationMessageCommand>()
+            .Should().BeEmpty();
+        factory.Sender.ReceivedCalls()
+            .Select(call => call.GetArguments().FirstOrDefault())
+            .OfType<StartConversationCommand>()
+            .Should().BeEmpty();
+        factory.CostGovernor.ReceivedCalls()
+            .Should().Contain(call => call.GetMethodInfo().Name == nameof(ICostGovernor.ReleaseAsync));
+    }
+
+    [Fact]
+    public async Task Ask_WhenSearchProviderFails_ReturnsCleanErrorWithoutPersistingQuestion()
+    {
+        using var factory = new ChatAskWebApplicationFactory
+        {
+            FailSearch = true
+        };
+        using var client = factory.CreateClient();
+        using var request = CreateRequest("How do I service the hydraulic pump?");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        body.GetProperty("title").GetString().Should().Be("A grounded answer is unavailable.");
+        body.TryGetProperty("detail", out _).Should().BeFalse();
+        factory.ModelProvider.ReceivedCalls().Should().BeEmpty();
+        factory.Sender.ReceivedCalls()
+            .Select(call => call.GetArguments().FirstOrDefault())
+            .OfType<AppendConversationMessageCommand>()
+            .Should().BeEmpty();
+        factory.Sender.ReceivedCalls()
+            .Select(call => call.GetArguments().FirstOrDefault())
+            .OfType<StartConversationCommand>()
             .Should().BeEmpty();
     }
 
@@ -263,6 +352,12 @@ public sealed class ChatAskWebApplicationFactory : WebApplicationFactory<Program
 
     public bool ConversationBelongsToAnotherUser { get; set; }
 
+    public bool FailModelProvider { get; set; }
+
+    public bool UseMockModelProvider { get; set; }
+
+    public bool FailSearch { get; set; }
+
     public ISender Sender => sender;
 
     public ILLMProvider ModelProvider => modelProvider;
@@ -280,21 +375,29 @@ public sealed class ChatAskWebApplicationFactory : WebApplicationFactory<Program
     public ChatAskWebApplicationFactory()
     {
         sender.Send(Arg.Any<SearchDocumentsQuery>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.Arg<SearchDocumentsQuery>().QueryText is "uncovered question" or "and what about the seal?"
-                ? SearchDocumentsQueryResult.Refused("No sufficiently relevant documents found.")
-                : SearchDocumentsQueryResult.Success(
-                [
-                    SearchResult.Create(
-                        Guid.Parse("11111111-1111-1111-1111-111111111111"),
-                        Guid.Parse("22222222-2222-2222-2222-222222222222"),
-                        "Hydraulic pump maintenance procedure.",
-                        0.92,
-                        1,
-                        EquipFlow.Domain.Search.Citation.Create(
+            .Returns(call =>
+            {
+                if (FailSearch)
+                {
+                    throw new HttpRequestException("Search provider unavailable.");
+                }
+
+                return call.Arg<SearchDocumentsQuery>().QueryText is "uncovered question" or "and what about the seal?"
+                    ? SearchDocumentsQueryResult.Refused("No sufficiently relevant documents found.")
+                    : SearchDocumentsQueryResult.Success(
+                    [
+                        SearchResult.Create(
+                            Guid.Parse("11111111-1111-1111-1111-111111111111"),
                             Guid.Parse("22222222-2222-2222-2222-222222222222"),
-                            "Pump Maintenance Manual",
-                            12,
-                            "Hydraulics"))]));
+                            "Hydraulic pump maintenance procedure.",
+                            0.92,
+                            1,
+                            EquipFlow.Domain.Search.Citation.Create(
+                                Guid.Parse("22222222-2222-2222-2222-222222222222"),
+                                "Pump Maintenance Manual",
+                                12,
+                                "Hydraulics"))]);
+            });
         sender.Send(Arg.Any<StartConversationCommand>(), Arg.Any<CancellationToken>())
             .Returns(ConversationId);
         sender.Send(Arg.Any<AppendConversationMessageCommand>(), Arg.Any<CancellationToken>())
@@ -327,11 +430,28 @@ public sealed class ChatAskWebApplicationFactory : WebApplicationFactory<Program
                     messages.ToArray());
             });
         modelProvider.CompleteAsync(Arg.Any<CompletionRequest>(), Arg.Any<CancellationToken>())
-            .Returns(call => new CompletionResult(
-                call.Arg<CompletionRequest>().Prompt.Contains("and what about the seal?", StringComparison.Ordinal)
-                    ? "For the pump's seal, inspect it for wear."
-                    : "Based on the retrieved passages, inspect the pump for vibration.",
-                new TokenUsage(20, 10)));
+            .Returns(call =>
+            {
+                if (FailModelProvider)
+                {
+                    throw new InvalidOperationException("LLM provider unavailable.");
+                }
+
+                if (UseMockModelProvider)
+                {
+                    return new CompletionResult(
+                        "Mock response",
+                        new TokenUsage(20, 10),
+                        ProviderName: "Mock",
+                        ModelIdentifier: "mock-model");
+                }
+
+                return new CompletionResult(
+                    call.Arg<CompletionRequest>().Prompt.Contains("and what about the seal?", StringComparison.Ordinal)
+                        ? "For the pump's seal, inspect it for wear."
+                        : "Based on the retrieved passages, inspect the pump for vibration.",
+                    new TokenUsage(20, 10));
+            });
         costGovernor.EstimateAndReserveAsync(
                 Arg.Any<string>(),
                 Arg.Any<int>(),

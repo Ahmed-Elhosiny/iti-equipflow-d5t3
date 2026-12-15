@@ -1,0 +1,51 @@
+using System.Net;
+using System.Text.Json;
+using EquipFlow.Application.Options;
+using EquipFlow.Application.Ports.LLM;
+using EquipFlow.Infrastructure.LLM;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace EquipFlow.Infrastructure.Tests.LLM;
+
+public sealed class OllamaLLMGenerationAdapterTests
+{
+    [Fact]
+    public async Task CompleteAsync_SendsMaxTokensAsNumPredict()
+    {
+        var handler = new CapturingHttpMessageHandler();
+        using var httpClient = new HttpClient(handler);
+        var adapter = new OllamaLLMGenerationAdapter(
+            Options.Create(new OllamaOptions()),
+            httpClient,
+            NullLogger<OllamaLLMGenerationAdapter>.Instance);
+        var request = new LLMRequest(
+            [new ChatMessage(ChatRole.User, "Question", null, null)],
+            Tools: null,
+            Temperature: 0.2,
+            MaxTokens: 512,
+            ReservationId: Guid.NewGuid().ToString());
+
+        await adapter.CompleteAsync(request, CancellationToken.None);
+
+        using var payload = JsonDocument.Parse(handler.RequestBody!);
+        Assert.Equal(512, payload.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
+    }
+
+    private sealed class CapturingHttpMessageHandler : HttpMessageHandler
+    {
+        public string? RequestBody { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            RequestBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"message":{"content":"Answer"},"prompt_eval_count":10,"eval_count":5}""")
+            };
+        }
+    }
+}
