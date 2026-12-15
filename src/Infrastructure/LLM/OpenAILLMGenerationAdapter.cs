@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using OpenAI;
 using OpenAI.Chat;
 using System.ClientModel;
+using System.ClientModel.Primitives;
 using System.Runtime.CompilerServices;
 using ApplicationChatMessage = EquipFlow.Application.Ports.LLM.ChatMessage;
 using ApplicationToolCall = EquipFlow.Application.Ports.LLM.ToolCall;
@@ -47,6 +48,7 @@ public sealed class OpenAILLMGenerationAdapter : ILLMGenerationPort
         // FIX: Increase network timeout to 5 minutes to prevent TaskCanceledException 
         // when LLM inference + retries exceed the default 100s HttpClient limit.
         clientOptions.NetworkTimeout = TimeSpan.FromSeconds(300);
+        clientOptions.RetryPolicy = new ClientRetryPolicy(0);
 
         var credential = new ApiKeyCredential(options.Value.ApiKey);
         _client = new OpenAIClient(credential, clientOptions);

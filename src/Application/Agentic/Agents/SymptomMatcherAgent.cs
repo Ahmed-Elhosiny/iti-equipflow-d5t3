@@ -50,6 +50,7 @@ public sealed class SymptomMatcherAgent(
             .Replace("{Evidence}", "No evidence retrieved yet.", StringComparison.Ordinal);
 
         var evidence = new List<EvidenceChunk>();
+        var toolResults = new List<string>();
         
         int iteration = 0;
         string currentPrompt = baseUserPrompt;
@@ -60,9 +61,10 @@ public sealed class SymptomMatcherAgent(
         while (iteration < _maxIterations)
         {
             iteration++;
+            var toolsForCall = iteration < _maxIterations ? AllowedTools : null;
             var completion = await AgentEventRecorder.CompleteAsync(
                 llmProvider,
-                new CompletionRequest(currentPrompt, currentSystemPrompt, Tools: AllowedTools),
+                new CompletionRequest(currentPrompt, currentSystemPrompt, Tools: toolsForCall, MaxTokens: 800),
                 context,
                 Name,
                 iteration,
@@ -104,10 +106,15 @@ public sealed class SymptomMatcherAgent(
                     return Failure<SymptomMatchOutput>($"Tool '{toolCall.Name}' returned invalid evidence: {exception.Message}");
                 }
 
-                currentPrompt += $"\n\nTool '{toolCall.Name}' result:\n{dispatchResult.ResultJson}";
+                toolResults.Add($"Tool '{toolCall.Name}' result:\n{dispatchResult.ResultJson}");
             }
+
+            currentPrompt = baseUserPrompt.Replace(
+                "No evidence retrieved yet.",
+                string.Join("\n\n", toolResults),
+                StringComparison.Ordinal);
             
-            currentSystemPrompt = $"{prompt.SystemPrompt}\nYou have retrieved evidence. You may use more tools if needed, or return the final JSON output if you have enough information.";
+            currentSystemPrompt = $"{prompt.SystemPrompt}\nEvidence has been retrieved. Do not call any more tools. Return the final JSON output now.";
         }
 
         if (finalText is null)
@@ -134,7 +141,7 @@ public sealed class SymptomMatcherAgent(
 
                 var finalCompletion = await AgentEventRecorder.CompleteAsync(
                     llmProvider,
-                    new CompletionRequest(promptForAttempt, prompt.SystemPrompt),
+                    new CompletionRequest(promptForAttempt, prompt.SystemPrompt, MaxTokens: 800),
                     context,
                     Name,
                     iteration + attempt,

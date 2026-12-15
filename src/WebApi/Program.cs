@@ -439,14 +439,14 @@ file sealed class ConfiguredLlmProvider(
                         result.ModelIdentifier,
                         result.CostUsd);
                 }
-                catch (Exception ex) when (IsTransient(ex) && attempt < _maxLlmRetries)
+                catch (Exception ex) when (IsTransient(ex, cancellationToken) && attempt < _maxLlmRetries)
                 {
                     var delay = TimeSpan.FromMilliseconds(_baseDelayMs * Math.Pow(2, attempt));
                     logger.LogWarning(ex, "Transient failure on {ProviderName} (attempt {Attempt}/{Max}). Retrying in {Delay}ms.", 
                         providerName, attempt + 1, _maxLlmRetries, delay.TotalMilliseconds);
                     await Task.Delay(delay, cancellationToken);
                 }
-                catch (Exception ex) when (IsTransient(ex))
+                catch (Exception ex) when (IsTransient(ex, cancellationToken))
                 {
                     logger.LogWarning(ex, "Transient failure on {ProviderName} after {Max} retries. Moving to next provider.", 
                         providerName, _maxLlmRetries);
@@ -484,14 +484,14 @@ file sealed class ConfiguredLlmProvider(
                     stream = generationPort.StreamAsync(llmRequest, cancellationToken);
                     break; // Successfully initialized stream, break out of retry loop
                 }
-                catch (Exception ex) when (IsTransient(ex) && attempt < _maxLlmRetries)
+                catch (Exception ex) when (IsTransient(ex, cancellationToken) && attempt < _maxLlmRetries)
                 {
                     var delay = TimeSpan.FromMilliseconds(_baseDelayMs * Math.Pow(2, attempt));
                     logger.LogWarning(ex, "Transient failure initializing stream on {ProviderName} (attempt {Attempt}/{Max}). Retrying in {Delay}ms.", 
                         providerName, attempt + 1, _maxLlmRetries, delay.TotalMilliseconds);
                     await Task.Delay(delay, cancellationToken);
                 }
-                catch (Exception ex) when (IsTransient(ex))
+                catch (Exception ex) when (IsTransient(ex, cancellationToken))
                 {
                     logger.LogWarning(ex, "Transient failure initializing stream on {ProviderName} after {Max} retries. Moving to next provider.", 
                         providerName, _maxLlmRetries);
@@ -514,8 +514,9 @@ file sealed class ConfiguredLlmProvider(
         throw new InvalidOperationException("All LLM providers in the fallback chain failed.", lastException);
     }
 
-    private static bool IsTransient(Exception ex) =>
-        ex is HttpRequestException or TaskCanceledException or TimeoutException;
+    private static bool IsTransient(Exception ex, CancellationToken cancellationToken) =>
+        !cancellationToken.IsCancellationRequested
+        && (ex is HttpRequestException or TaskCanceledException or TimeoutException);
 
     public Task<EmbeddingResult> GenerateEmbeddingAsync(
         string text,

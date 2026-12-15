@@ -88,9 +88,10 @@ public sealed class WorkOrderGeneratorAgent(
         while (iteration < _maxIterations)
         {
             iteration++;
+            var toolsForCall = iteration < _maxIterations ? AllowedTools : null;
             var completion = await AgentEventRecorder.CompleteAsync(
                 llmProvider,
-                new CompletionRequest(currentPrompt, currentSystemPrompt, Tools: AllowedTools),
+                new CompletionRequest(currentPrompt, currentSystemPrompt, Tools: toolsForCall, MaxTokens: 800),
                 context,
                 Name,
                 iteration,
@@ -164,7 +165,7 @@ public sealed class WorkOrderGeneratorAgent(
 
                 var finalCompletion = await AgentEventRecorder.CompleteAsync(
                     llmProvider,
-                    new CompletionRequest(promptForAttempt, SystemPrompt),
+                    new CompletionRequest(promptForAttempt, SystemPrompt, MaxTokens: 800),
                     context,
                     Name,
                     iteration + attempt,
