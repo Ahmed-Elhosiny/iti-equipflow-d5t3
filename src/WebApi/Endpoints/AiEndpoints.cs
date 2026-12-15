@@ -362,7 +362,12 @@ public static class AiEndpoints
             result.EstimatedCost,
             result.RemainingBudget,
             result.CachedResponse,
-            result.FallbackSearchResults?.Select(r => new CitationDto(r.DocumentId.ToString(), r.ChunkId.ToString(), null, null, (float)r.Score)));
+            result.FallbackSearchResults?.Select(r => new CitationDto(
+                r.DocumentId.ToString(),
+                r.ChunkId.ToString(),
+                r.Citation.Section,
+                r.Citation.Page,
+                (float)r.Score)));
 
     /// <summary>
     /// Projects a blocked workflow result into the structured SDD §5.3 budget-refusal DTO (CG-005 / CG-008).

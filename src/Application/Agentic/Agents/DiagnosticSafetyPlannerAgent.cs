@@ -75,15 +75,17 @@ public sealed class DiagnosticSafetyPlannerAgent(
         int iteration = 0;
         string currentPrompt = baseUserPrompt;
         string currentSystemPrompt = SystemPrompt + "\nYou may use only the supplied GetEquipmentSpecs and GenerateSafetyChecklist tools.";
+        var toolResults = new List<string>();
         string? finalText = null;
 
         // --- BOUNDED ITERATION LOOP (FR-024 / AG-008) ---
         while (iteration < _maxIterations)
         {
             iteration++;
+            var toolsForCall = iteration < _maxIterations ? AllowedTools : null;
             var completion = await AgentEventRecorder.CompleteAsync(
                 llmProvider,
-                new CompletionRequest(currentPrompt, currentSystemPrompt, Tools: AllowedTools),
+                new CompletionRequest(currentPrompt, currentSystemPrompt, Tools: toolsForCall, MaxTokens: 800),
                 context,
                 Name,
                 iteration,
@@ -116,10 +118,15 @@ public sealed class DiagnosticSafetyPlannerAgent(
                     return Failure<DiagnosticPlanOutput>(dispatchResult.ErrorMessage ?? $"Tool '{toolCall.Name}' failed.");
                 }
 
-                currentPrompt += $"\n\nTool '{toolCall.Name}' result:\n{dispatchResult.ResultJson}";
+                toolResults.Add($"Tool '{toolCall.Name}' result:\n{dispatchResult.ResultJson}");
             }
+
+            currentPrompt = baseUserPrompt.Replace(
+                "No tool results have been retrieved yet.",
+                string.Join("\n\n", toolResults),
+                StringComparison.Ordinal);
             
-            currentSystemPrompt = SystemPrompt + "\nYou have retrieved tool results. You may use more tools if needed, or return the final JSON diagnostic plan if you have enough information.";
+            currentSystemPrompt = SystemPrompt + "\nEvidence has been retrieved. Do not call any more tools. Return the final JSON diagnostic plan now.";
         }
 
         if (finalText is null)
@@ -146,7 +153,7 @@ public sealed class DiagnosticSafetyPlannerAgent(
 
                 var finalCompletion = await AgentEventRecorder.CompleteAsync(
                     llmProvider,
-                    new CompletionRequest(promptForAttempt, SystemPrompt),
+                    new CompletionRequest(promptForAttempt, SystemPrompt, MaxTokens: 800),
                     context,
                     Name,
                     iteration + attempt,
