@@ -434,7 +434,10 @@ file sealed class ConfiguredLlmProvider(
                         result.ToolCalls?.Select(toolCall => new ToolCall(
                             toolCall.Id,
                             toolCall.Name,
-                            toolCall.ArgumentsJson)).ToArray());
+                            toolCall.ArgumentsJson)).ToArray(),
+                        result.ProviderName,
+                        result.ModelIdentifier,
+                        result.CostUsd);
                 }
                 catch (Exception ex) when (IsTransient(ex) && attempt < _maxLlmRetries)
                 {

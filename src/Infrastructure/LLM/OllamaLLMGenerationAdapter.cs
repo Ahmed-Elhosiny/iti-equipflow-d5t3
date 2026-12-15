@@ -55,30 +55,30 @@ public sealed class OllamaLLMGenerationAdapter : ILLMGenerationPort
             content = message.Content
         });
 
-        object payload = request.Tools is { Count: > 0 } tools
-            ? new
+        var payload = new Dictionary<string, object?>
+        {
+            ["model"] = _options.Value.Model,
+            ["messages"] = messages,
+            ["stream"] = false
+        };
+        if (request.MaxTokens is > 0)
+        {
+            payload["options"] = new { num_predict = request.MaxTokens.Value };
+        }
+        if (request.Tools is { Count: > 0 } tools)
+        {
+            payload["tools"] = tools.Select(tool => new
             {
-                model = _options.Value.Model,
-                messages,
-                stream = false,
-                tools = tools.Select(tool => new
+                type = "function",
+                function = new
                 {
-                    type = "function",
-                    function = new
-                    {
-                        name = tool.Name,
-                        description = tool.Description,
-                        parameters = JsonSerializer.Deserialize<JsonElement>(
-                            tool.ParametersJsonSchema)
-                    }
-                }).ToArray()
-            }
-            : new
-            {
-                model = _options.Value.Model,
-                messages,
-                stream = false
-            };
+                    name = tool.Name,
+                    description = tool.Description,
+                    parameters = JsonSerializer.Deserialize<JsonElement>(
+                        tool.ParametersJsonSchema)
+                }
+            }).ToArray();
+        }
 
         try
         {
@@ -144,16 +144,20 @@ public sealed class OllamaLLMGenerationAdapter : ILLMGenerationPort
         {
             throw new InvalidOperationException("ADR-004 Violation: LLM generation requires a valid Budget ReservationId.");
         }
-        var payload = new
+        var payload = new Dictionary<string, object?>
         {
-            model = _options.Value.Model,
-            messages = request.Messages.Select(message => new
+            ["model"] = _options.Value.Model,
+            ["messages"] = request.Messages.Select(message => new
             {
                 role = message.Role.ToString().ToLowerInvariant(),
                 content = message.Content
             }),
-            stream = true
+            ["stream"] = true
         };
+        if (request.MaxTokens is > 0)
+        {
+            payload["options"] = new { num_predict = request.MaxTokens.Value };
+        }
 
         HttpResponseMessage response;
         try
