@@ -46,3 +46,6 @@ build/
 *.egg-info/
 .equipflow-token
 *.deb
+
+# Evaluation output (generated, local only)
+eval/eval-results.json

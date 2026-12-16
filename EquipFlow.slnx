@@ -16,4 +16,7 @@
     <Project Path="tests/EquipFlow.IntegrationTests/EquipFlow.IntegrationTests.csproj" />
     <Project Path="tests/EquipFlow.WebApi.IntegrationTests/EquipFlow.WebApi.IntegrationTests.csproj" />
   </Folder>
+  <Folder Name="/eval/">
+    <Project Path="eval/EquipFlow.Eval/EquipFlow.Eval.csproj" />
+  </Folder>
 </Solution>
