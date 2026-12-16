@@ -5,7 +5,8 @@
 
     Deliberately package-free: it talks to a running EquipFlow API over HTTP, so it needs
     nothing but the .NET SDK and an API with real Postgres, pgvector and Ollama behind it.
-    It is not part of EquipFlow.slnx, so building and testing the solution is unaffected.
+    It is part of EquipFlow.slnx, so CI compiles it on every build. It is a console app
+    rather than a test project, so the test step has nothing to run for it.
     The run command and the metrics are documented in eval/README.md.
   -->
   <PropertyGroup>
