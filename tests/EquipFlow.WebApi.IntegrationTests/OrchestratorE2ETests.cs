@@ -61,6 +61,42 @@ public sealed class OrchestratorE2ETests : IClassFixture<EquipFlowWebApplication
         body.Should().NotBeNull();
         body!.Status.Should().Be(WorkflowStatus.PendingApproval);
     }
+
+    [Fact]
+    public async Task Analyze_ShouldCarryThePassageTextBehindEachStep()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/ai/analyze")
+        {
+            Content = JsonContent.Create(new
+            {
+                symptomDescription = "Pump P-101 is overheating and vibrating",
+                equipmentIdHint = "P-101"
+            })
+        };
+        request.Headers.Add(TestAuthHandler.RoleHeader, "Engineer");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var steps = body.RootElement.GetProperty("diagnosticPlan").GetProperty("steps");
+
+        var supported = steps[0];
+        supported.GetProperty("evidence").GetProperty("content").GetString()
+            .Should().Contain("pump bearings");
+        supported.GetProperty("evidence").GetProperty("documentTitle").GetString()
+            .Should().Be("P-101 Centrifugal Pump Operation and Maintenance Manual");
+        supported.GetProperty("evidence").GetProperty("section").GetString()
+            .Should().Be("Bearings and Lubrication");
+        supported.GetProperty("evidence").GetProperty("page").GetInt32().Should().Be(6);
+        supported.GetProperty("evidenceChunkId").GetString()
+            .Should().Be("10101010-1010-1010-1010-101010101010");
+
+        // A step no passage supports says so: the field is present and null, not missing.
+        var unsupported = steps[1];
+        unsupported.TryGetProperty("evidence", out var evidence).Should().BeTrue();
+        evidence.ValueKind.Should().Be(JsonValueKind.Null);
+    }
 }
 
     public class EquipFlowWebApplicationFactory : WebApplicationFactory<Program>
@@ -103,7 +139,7 @@ public sealed class OrchestratorE2ETests : IClassFixture<EquipFlowWebApplication
             services.AddSingleton<IEmbeddingPort, MockEmbeddingAdapter>();
 
             // FIX 2: Disable all Background Services in tests.
-            // This prevents BudgetResetBackgroundService from trying to connect 
+            // This prevents BudgetResetBackgroundService from trying to connect
             // to a real Postgres DB and crashing the test host logs.
             services.RemoveAll<IHostedService>();
         });
@@ -147,7 +183,9 @@ public class MockLlmProvider : ILLMProvider
 
         if (request.SystemPrompt?.Contains("Diagnostic Planner", StringComparison.OrdinalIgnoreCase) == true)
         {
-            return Task.FromResult(JsonResult("{\"Steps\":[{\"Description\":\"Inspect pump bearings and coupling\",\"EvidenceChunkId\":null}],\"SafetyPrerequisites\":[{\"Description\":\"Apply lockout/tagout before inspection\",\"IsMandatory\":true}],\"Reasoning\":\"The symptoms indicate a possible bearing or alignment fault.\"}"));
+            // Two steps on purpose: one the retrieved passage supports, and one it does not, so the
+            // response can be checked for both an attached passage and an explicit null.
+            return Task.FromResult(JsonResult("{\"Steps\":[{\"Description\":\"Inspect pump bearings and coupling\",\"EvidenceChunkId\":null},{\"Description\":\"Notify the shift supervisor before the next shift\",\"EvidenceChunkId\":null}],\"SafetyPrerequisites\":[{\"Description\":\"Apply lockout/tagout before inspection\",\"IsMandatory\":true}],\"Reasoning\":\"The symptoms indicate a possible bearing or alignment fault.\"}"));
         }
 
                 if (request.Prompt.Contains("Tool 'DraftWorkOrder' result:", StringComparison.Ordinal) ||
@@ -284,7 +322,7 @@ public sealed class DeterministicToolDispatcher : IToolDispatcher
                  request.ToolName.Equals("QueryFaultHistory", StringComparison.OrdinalIgnoreCase))
         {
             // Return valid evidence chunks that the SymptomMatcherAgent can parse
-            result = "{\"chunks\":[{\"chunkId\":\"10101010-1010-1010-1010-101010101010\",\"content\":\"Mock manual excerpt for P-101\",\"score\":0.95}]}";
+            result = "{\"chunks\":[{\"chunkId\":\"10101010-1010-1010-1010-101010101010\",\"content\":\"Mock manual excerpt for P-101: inspect the pump bearings and coupling.\",\"score\":0.95,\"citation\":{\"documentId\":\"20202020-2020-2020-2020-202020202020\",\"documentTitle\":\"P-101 Centrifugal Pump Operation and Maintenance Manual\",\"page\":6,\"section\":\"Bearings and Lubrication\"}}]}";
         }
         else
         {
