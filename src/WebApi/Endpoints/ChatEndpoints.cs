@@ -302,16 +302,24 @@ public static class ChatEndpoints
             .Take(sourcesLineIndex)
             .Sum(line => line.Length + 1);
         var answerWithoutSources = answer[..lineStart].TrimEnd('\r', '\n');
-        var sourceList = sourcesLine[sourcesPrefix.Length..].Trim();
+
+        // Models write "none", "None.", "none,", "*none*" and "none of the passages".
+        // Treat it as a refusal only when the list carries no passage number at all and
+        // starts with the word none, so a numbered list can never be mistaken for one.
+        var sourceList = sourcesLine[sourcesPrefix.Length..]
+            .Trim()
+            .Trim('*', '_', '`', '"', '\'');
+
         const string refusalReason = "The retrieved passages do not contain an answer to this question.";
-        if (string.Equals(sourceList, "none", StringComparison.OrdinalIgnoreCase))
+        if (Regex.IsMatch(sourceList, @"\d") is false
+            && sourceList.StartsWith("none", StringComparison.OrdinalIgnoreCase))
         {
             return (answerWithoutSources, [], true, refusalReason);
         }
 
         var citations = new List<ChatAskCitation>(3);
         var seenCitations = new HashSet<(string DocumentTitle, string? Section, int? Page)>();
-        foreach (Match match in Regex.Matches(sourcesLine[sourcesPrefix.Length..], @"-?\d+"))
+        foreach (Match match in Regex.Matches(sourceList, @"-?\d+"))
         {
             if (!int.TryParse(match.Value, out var passageNumber)
                 || passageNumber < 1

@@ -173,6 +173,9 @@ public sealed class ChatAskEndpointTests
     [Theory]
     [InlineData("Sources: none")]
     [InlineData("Sources:  NoNe  ")]
+    [InlineData("Sources: none.")]
+    [InlineData("Sources: none of the passages.")]
+    [InlineData("Sources: *none*")]
     public async Task Ask_WhenModelReportsNoSources_ReturnsAndPersistsARefusal(string sourcesLine)
     {
         using var factory = new ChatAskWebApplicationFactory
