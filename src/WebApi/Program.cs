@@ -261,6 +261,7 @@ builder.Services.AddScoped<EquipFlow.Application.Ports.LLM.ILLMGenerationPort>(s
 builder.Services.AddEquipFlowTools();
 builder.Services.AddSingleton<IActiveRunRegistry, EquipFlow.Infrastructure.Agentic.ActiveRunRegistry>();
 builder.Services.AddScoped<IUserRepository, EquipFlow.Infrastructure.Persistence.Repositories.UserRepository>();
+builder.Services.AddSingleton<IPasswordHasher, EquipFlow.Infrastructure.Persistence.PasswordHasherAdapter>();
 builder.Services.AddScoped<EquipFlow.Application.Ports.IBudgetIncreaseRequestRepository, EquipFlow.Infrastructure.Persistence.Repositories.BudgetIncreaseRequestRepository>();
 // Configure JSON serialization to use string names for enums instead of integers
 builder.Services.ConfigureHttpJsonOptions(options =>
@@ -390,6 +391,7 @@ app.MapEquipmentEndpoints();
 app.MapMaintenanceEndpoints(); 
 app.MapWorkOrderEndpoints();
 app.MapConversationEndpoints();
+app.MapUsersEndpoints();
 
 app.Run();
 
