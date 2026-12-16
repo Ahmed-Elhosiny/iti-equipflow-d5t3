@@ -1,5 +1,6 @@
 using System.Text.Json;
 using EquipFlow.Application.Search.Ports;
+using EquipFlow.Application.Search.Services;
 using EquipFlow.Application.Tools.Definitions;
 using EquipFlow.Application.Tools.Ports;
 using EquipFlow.Domain.Search;
@@ -40,7 +41,7 @@ public sealed class SearchManualsToolExecutor : ISearchManualsTool, IToolExecuto
                 SearchQuery.Create(
                     request.Query,
                     filters: SearchFilters.Create(
-                        request.EquipmentId?.ToString(),
+                        NormalizeEquipmentId(request.EquipmentId),
                         request.DocumentType)),
                 cancellationToken);
 
@@ -76,6 +77,25 @@ public sealed class SearchManualsToolExecutor : ISearchManualsTool, IToolExecuto
                 request.EquipmentId);
             throw;
         }
+    }
+
+    /// <summary>
+    /// The model echoes the equipment identifier it was given, and it does not always echo it
+    /// exactly: "p-101", "P-101 " and "P-101 (Line-1)" all occur. The search filter compares the
+    /// value to the chunk's equipment tag, so an unnormalised string matches nothing and returns
+    /// no evidence at all. The tag is pulled out of whatever arrived, and an identifier that names
+    /// no tag means no filter rather than an empty result.
+    /// </summary>
+    private static string? NormalizeEquipmentId(string? equipmentId)
+    {
+        if (string.IsNullOrWhiteSpace(equipmentId)
+            || equipmentId.Equals("unknown", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var tags = EquipmentTagExtractor.Extract(equipmentId);
+        return tags.Count > 0 ? tags[0] : null;
     }
 
     public async Task<ToolDispatchResult> ExecuteAsync(
