@@ -26,7 +26,7 @@ public static class AiEndpoints
             .RequireRateLimiting("fixed_ai")
             .Produces(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status402PaymentRequired)
-            .ProducesProblem(StatusCodes.Status429TooManyRequests) 
+            .ProducesProblem(StatusCodes.Status429TooManyRequests)
             .Produces(StatusCodes.Status401Unauthorized);
 
         app.MapPost("/api/ai/analyze", AnalyzeMaintenance)
@@ -86,7 +86,7 @@ public static class AiEndpoints
 
         var correlationId = httpContext.Items[CorrelationIdMiddleware.ItemKey]?.ToString() ?? Guid.NewGuid().ToString();
         var runId = Guid.TryParse(correlationId, out var parsedRunId) ? parsedRunId : Guid.NewGuid();
-        
+
         using var runCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         runRegistry.Register(runId, userId, runCts);
 
@@ -107,8 +107,8 @@ public static class AiEndpoints
             }
             else
             {
-                var title = string.IsNullOrWhiteSpace(request.Message) 
-                    ? "New Chat" 
+                var title = string.IsNullOrWhiteSpace(request.Message)
+                    ? "New Chat"
                     : (request.Message.Length > 50 ? request.Message[..50] + "..." : request.Message);
                 conversationId = await sender.Send(new StartConversationCommand(userId, title), runCts.Token);
             }
@@ -133,7 +133,7 @@ public static class AiEndpoints
                 return Results.NotFound();
             }
 
-            // FIX: Create a dedicated DI scope for the background orchestrator task 
+            // FIX: Create a dedicated DI scope for the background orchestrator task
             // to prevent DbContext concurrency exceptions with the main request thread.
             var orchestratorTask = Task.Run(async () =>
             {
@@ -155,7 +155,7 @@ public static class AiEndpoints
 
             async Task EmitEventAsync(ChatStreamEvent streamEvent)
             {
-                var json = JsonSerializer.Serialize(streamEvent, 
+                var json = JsonSerializer.Serialize(streamEvent,
                     new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
                 await httpContext.Response.WriteAsync($"event: {streamEvent.EventType}\ndata: {json}\n\n", runCts.Token);
                 await httpContext.Response.Body.FlushAsync(runCts.Token);
@@ -192,7 +192,7 @@ public static class AiEndpoints
             else
             {
                 assistantMessage = workflowResult.CachedResponse ?? workflowResult.Draft?.Summary ?? "Workflow completed.";
-                
+
                 // Simulate token-level streaming by chunking the final text
                 var words = assistantMessage.Split(' ');
                 foreach (var word in words)
@@ -223,7 +223,7 @@ public static class AiEndpoints
             }
 
             await EmitEventAsync(new ChatStreamEvent("done", runId, null, new { status = workflowResult.Status.ToString(), conversationId }));
-            
+
             return Results.Empty;
         }
         catch (OperationCanceledException)
@@ -255,9 +255,9 @@ public static class AiEndpoints
         }
 
         var cancelled = await sender.Send(new CancelAgentRunCommand(runId, userId), cancellationToken);
-        
+
         // Returns 404 if the run doesn't exist OR if the user doesn't own it (prevents IDOR enumeration)
-        return cancelled ? Results.NoContent() : Results.NotFound(); 
+        return cancelled ? Results.NoContent() : Results.NotFound();
     }
 
        private static async Task<IResult> GetAgentRunById(
@@ -305,7 +305,7 @@ public static class AiEndpoints
 
         var runId = Guid.TryParse(correlationId, out var parsedRunId) ? parsedRunId : Guid.NewGuid();
         using var runCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        
+
         runRegistry.Register(runId, userId, runCts);
 
         try
@@ -364,11 +364,59 @@ public static class AiEndpoints
         }
     }
 
+/// <summary>
+/// Projects the plan for the response, carrying the passage text behind every step.
+/// </summary>
+/// <remarks>
+/// The client used to rebuild the passage for a step from its own search, which fails whenever the
+/// step was resolved to a chunk that search did not return, and the screen then shows a step with no
+/// source on the one screen where the source is the point. The server already has the passage it
+/// resolved, so it sends it. A step that no passage supports carries <c>Evidence: null</c> explicitly
+/// rather than dropping the field, so the client can say "no passage supports this step" and never
+/// confuse it with a field the server forgot to fill.
+/// </remarks>
+private static DiagnosticPlanResponse? ToPlanResponse(
+    DiagnosticPlanOutput? plan,
+    IReadOnlyList<EvidenceChunk>? evidence)
+{
+    if (plan is null)
+    {
+        return null;
+    }
+
+    var byChunkId = (evidence ?? [])
+        .GroupBy(chunk => chunk.ChunkId)
+        .ToDictionary(group => group.Key, group => group.First());
+
+    var steps = (plan.Steps ?? [])
+        .Select(step =>
+        {
+            StepEvidenceResponse? passage = null;
+            if (Guid.TryParse(step.EvidenceChunkId, out var chunkId)
+                && byChunkId.TryGetValue(chunkId, out var chunk))
+            {
+                passage = new StepEvidenceResponse(
+                    chunk.DocumentTitle,
+                    chunk.Section,
+                    chunk.Page,
+                    chunk.Content);
+            }
+
+            return new DiagnosticStepResponse(step.Description, step.EvidenceChunkId, passage);
+        })
+        .ToList();
+
+    return new DiagnosticPlanResponse(
+        steps,
+        plan.SafetyPrerequisites ?? [],
+        plan.Reasoning ?? string.Empty);
+}
+
        private static AnalyzeMaintenanceResponse ToResponse(WorkflowResult result) =>
         new(
             result.Status,
             result.Draft,
-            result.DiagnosticPlan,
+            ToPlanResponse(result.DiagnosticPlan, result.Evidence),
             result.ErrorMessage,
             result.ReasonCode,
             result.EstimatedCost,
@@ -412,6 +460,33 @@ public record ChatStreamEvent(
     object? Data = null,
     IEnumerable<CitationDto>? Citations = null);
 
+/// <summary>
+/// The plan as the client receives it: the agent's steps, each with the passage behind it.
+/// </summary>
+public record DiagnosticPlanResponse(
+    IReadOnlyList<DiagnosticStepResponse> Steps,
+    IReadOnlyList<SafetyPrerequisite> SafetyPrerequisites,
+    string Reasoning);
+
+/// <summary>
+/// One diagnostic step. <paramref name="Evidence"/> is the passage the step came from, or null when
+/// no retrieved passage supports it; the field is always present in the JSON.
+/// </summary>
+public record DiagnosticStepResponse(
+    string Description,
+    string? EvidenceChunkId = null,
+    StepEvidenceResponse? Evidence = null);
+
+/// <summary>
+/// The passage behind a step, sent in full so the client renders what the server resolved instead
+/// of looking it up again.
+/// </summary>
+public record StepEvidenceResponse(
+    string DocumentTitle,
+    string? Section,
+    int? Page,
+    string Content);
+
 public record CitationDto(
     string DocumentId,
     string ChunkId,
@@ -426,7 +501,7 @@ public record AnalyzeMaintenanceRequest(
 public record AnalyzeMaintenanceResponse(
     WorkflowStatus Status,
     WorkOrderOutput? Draft = null,
-    DiagnosticPlanOutput? DiagnosticPlan = null,
+    DiagnosticPlanResponse? DiagnosticPlan = null,
     string? ErrorMessage = null,
     string? ReasonCode = null,
     decimal? EstimatedCost = null,

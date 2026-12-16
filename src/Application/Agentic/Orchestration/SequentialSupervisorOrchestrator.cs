@@ -182,7 +182,11 @@ public sealed class SequentialSupervisorOrchestrator(
                 finalStatus = AgentRunStatus.PartialSuccess;
                 finalError = workOrderResult.Error;
                 outputSummary = "Diagnostic plan produced; work order generation degraded.";
-                return WorkflowResult.PartialSuccess(diagnosticPlan, workOrderResult.Error, usedMockProvider);
+                return WorkflowResult.PartialSuccess(
+                    diagnosticPlan,
+                    workOrderResult.Error,
+                    usedMockProvider,
+                    symptomResult.Output.EvidenceChunks);
             }
 
             finalStatus = AgentRunStatus.Success;
@@ -194,7 +198,11 @@ public sealed class SequentialSupervisorOrchestrator(
                 catch (Exception ex) { logger.LogWarning(ex, "Failed to write successful workflow result to semantic cache."); }
             }
 
-            return WorkflowResult.PendingApproval(workOrderResult.Output, diagnosticPlan, usedMockProvider);
+            return WorkflowResult.PendingApproval(
+                workOrderResult.Output,
+                diagnosticPlan,
+                usedMockProvider,
+                symptomResult.Output.EvidenceChunks);
         }
         catch (OperationCanceledException exception) when (workflowToken.IsCancellationRequested)
         {
@@ -451,13 +459,15 @@ public record WorkflowResult(
     string? CachedResponse = null,
     DiagnosticPlanOutput? DiagnosticPlan = null,
     IReadOnlyList<EquipFlow.Domain.Search.SearchResult>? FallbackSearchResults = null,
-    bool UsedMockProvider = false)
+    bool UsedMockProvider = false,
+    IReadOnlyList<EvidenceChunk>? Evidence = null)
 {
     public static WorkflowResult PendingApproval(
         WorkOrderOutput draft,
         DiagnosticPlanOutput? diagnosticPlan = null,
-        bool usedMockProvider = false) =>
-        new(WorkflowStatus.PendingApproval, draft, null, "success", DiagnosticPlan: diagnosticPlan, UsedMockProvider: usedMockProvider);
+        bool usedMockProvider = false,
+        IReadOnlyList<EvidenceChunk>? evidence = null) =>
+        new(WorkflowStatus.PendingApproval, draft, null, "success", DiagnosticPlan: diagnosticPlan, UsedMockProvider: usedMockProvider, Evidence: evidence);
 
     public static WorkflowResult BudgetExhausted(string reason, decimal estimatedCost, decimal remainingBudget) =>
         new(WorkflowStatus.BudgetExhausted, null, reason, "budget_exhausted", estimatedCost, remainingBudget);
@@ -471,8 +481,9 @@ public record WorkflowResult(
     public static WorkflowResult PartialSuccess(
         DiagnosticPlanOutput diagnosticPlan,
         string message,
-        bool usedMockProvider = false) =>
-        new(WorkflowStatus.PartialSuccess, null, message, "partial_success", DiagnosticPlan: diagnosticPlan, UsedMockProvider: usedMockProvider);
+        bool usedMockProvider = false,
+        IReadOnlyList<EvidenceChunk>? evidence = null) =>
+        new(WorkflowStatus.PartialSuccess, null, message, "partial_success", DiagnosticPlan: diagnosticPlan, UsedMockProvider: usedMockProvider, Evidence: evidence);
 
     public static WorkflowResult Degraded(IReadOnlyList<EquipFlow.Domain.Search.SearchResult> results, string originalError) =>
         new(WorkflowStatus.Degraded, null, originalError, "agent_degraded_to_rag", FallbackSearchResults: results);
