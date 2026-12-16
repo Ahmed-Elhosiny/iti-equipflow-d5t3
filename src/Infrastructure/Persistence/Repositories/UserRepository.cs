@@ -17,4 +17,10 @@ public class UserRepository(EquipFlowDbContext context) : IUserRepository
         context.Users.Add(user);
         await context.SaveChangesAsync(ct);
     }
+
+    public async Task<bool> UsernameExistsAsync(string username, CancellationToken ct)
+    {
+        var normalized = username.Trim().ToLower();
+        return await context.Users.AnyAsync(u => u.Username.ToLower() == normalized, ct);
+    }
 }

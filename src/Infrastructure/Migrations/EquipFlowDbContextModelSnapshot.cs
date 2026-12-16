@@ -366,6 +366,13 @@ namespace EquipFlow.Infrastructure.Migrations
 
             modelBuilder.Entity("EquipFlow.Domain.Entities.User", b =>
                 {
+                    b.Property<DateTimeOffset?>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedByUserId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
