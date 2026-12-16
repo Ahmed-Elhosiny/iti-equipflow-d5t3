@@ -4,6 +4,7 @@ using EquipFlow.Application.Search.Models;
 using EquipFlow.Application.Search.Ports;
 using EquipFlow.Application.Search.Services;
 using EquipFlow.Domain.Search;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace EquipFlow.Infrastructure.Search;
@@ -19,6 +20,8 @@ public sealed class HybridSearchAdapter : ISearchPort
     private readonly IKeywordSearchPort _keywordSearchPort;
     private readonly ReciprocalRankFusionService _fusionService;
     private readonly IRerankerPort? _rerankerPort;
+    private readonly CorpusScopeGate _scopeGate;
+    private readonly ILogger<HybridSearchAdapter> _logger;
     private readonly double _relevanceThreshold;
 
     public HybridSearchAdapter(
@@ -27,6 +30,8 @@ public sealed class HybridSearchAdapter : ISearchPort
         IKeywordSearchPort keywordSearchPort,
         ReciprocalRankFusionService fusionService,
         IOptions<AgenticOptions> options,
+        CorpusScopeGate scopeGate,
+        ILogger<HybridSearchAdapter> logger,
         IRerankerPort? rerankerPort = null)
     {
         _embeddingPort = embeddingPort;
@@ -34,6 +39,8 @@ public sealed class HybridSearchAdapter : ISearchPort
         _keywordSearchPort = keywordSearchPort;
         _fusionService = fusionService;
         _rerankerPort = rerankerPort;
+        _scopeGate = scopeGate;
+        _logger = logger;
         _relevanceThreshold = options.Value.MinRelevanceScore;
     }
 
@@ -42,6 +49,19 @@ public sealed class HybridSearchAdapter : ISearchPort
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(query);
+
+        // Same absent-machine refusal as the query handler: an agent asking the manuals about a
+        // machine the corpus has no document for gets no evidence, not another machine's page.
+        var absentEquipment = await _scopeGate.FindAbsentEquipmentAsync(
+            query.QueryText,
+            cancellationToken);
+        if (absentEquipment is not null)
+        {
+            _logger.LogWarning(
+                "Manual search refused: the corpus has no document for equipment {EquipmentId}.",
+                absentEquipment);
+            return Array.Empty<SearchResult>();
+        }
 
         var embeddings = await _embeddingPort.GenerateEmbeddingsAsync(
             [query.QueryText],
