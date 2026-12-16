@@ -438,7 +438,7 @@ public record WorkflowResult(
     IReadOnlyList<EquipFlow.Domain.Search.SearchResult>? FallbackSearchResults = null)
 {
     public static WorkflowResult PendingApproval(WorkOrderOutput draft, DiagnosticPlanOutput? diagnosticPlan = null) =>
-    new(WorkflowStatus.PendingApproval, draft, null, "success", DiagnosticPlan: diagnosticPlan);
+        new(WorkflowStatus.PendingApproval, draft, null, "success", DiagnosticPlan: diagnosticPlan);
 
     public static WorkflowResult BudgetExhausted(string reason, decimal estimatedCost, decimal remainingBudget) =>
         new(WorkflowStatus.BudgetExhausted, null, reason, "budget_exhausted", estimatedCost, remainingBudget);
