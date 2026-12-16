@@ -28,7 +28,16 @@ public record EvidenceChunk(
     string? Section = null);
 
 // Agent 2: Diagnostic & Safety Planner
-public record DiagnosticPlanInput(string EquipmentId, string ManualRevision, IReadOnlyList<string> Symptoms);
+/// <summary>
+/// What the planner plans from. <paramref name="Evidence"/> carries the passages the symptom matcher
+/// retrieved, so every step can name the passage it came from instead of asking the model to
+/// remember an identifier it was never shown.
+/// </summary>
+public record DiagnosticPlanInput(
+    string EquipmentId,
+    string ManualRevision,
+    IReadOnlyList<string> Symptoms,
+    IReadOnlyList<EvidenceChunk>? Evidence = null);
 public record DiagnosticPlanOutput(IReadOnlyList<DiagnosticStep> Steps, IReadOnlyList<SafetyPrerequisite> SafetyPrerequisites, string Reasoning);
 public record DiagnosticStep(string Description, string? EvidenceChunkId);
 public record SafetyPrerequisite(string Description, bool IsMandatory);
