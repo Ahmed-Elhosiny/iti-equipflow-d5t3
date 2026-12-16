@@ -141,4 +141,28 @@ public sealed class SearchManualsToolExecutorTests
         logger.ReceivedCalls().Count(call =>
             call.GetMethodInfo().Name == nameof(ILogger.Log) &&
             call.GetArguments()[0] is LogLevel.Warning);
+
+    [Theory]
+    [InlineData("p-101 (Line-1)", "P-101")]
+    [InlineData("P-101", "P-101")]
+    [InlineData("pump", null)]
+    [InlineData("unknown", null)]
+    public async Task ExecuteAsync_NormalisesTheEquipmentIdTheModelEchoed(string? hint, string? expected)
+    {
+        var searchPort = Substitute.For<ISearchPort>();
+        var logger = Substitute.For<ILogger<SearchManualsToolExecutor>>();
+        SearchQuery? captured = null;
+        searchPort.SearchAsync(Arg.Any<SearchQuery>(), Arg.Any<CancellationToken>())
+            .Returns(callInfo =>
+            {
+                captured = callInfo.Arg<SearchQuery>();
+                return Task.FromResult<IReadOnlyList<SearchResult>>(Array.Empty<SearchResult>());
+            });
+        var executor = new SearchManualsToolExecutor(searchPort, logger);
+
+        await executor.ExecuteAsync(new SearchManualsRequest(hint, "casing bolt torque", null));
+
+        Assert.NotNull(captured);
+        Assert.Equal(expected, captured!.Filters.EquipmentId);
+    }
 }

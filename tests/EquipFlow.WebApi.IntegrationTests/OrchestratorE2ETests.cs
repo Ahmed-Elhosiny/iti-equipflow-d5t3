@@ -125,7 +125,11 @@ public class MockLlmProvider : ILLMProvider
                 if (request.SystemPrompt?.Contains("Symptom Matcher", StringComparison.OrdinalIgnoreCase) == true)
         {
             // If the prompt already contains a tool result, return the final JSON
-            if (request.Prompt.Contains("Tool 'SearchManuals' result:", StringComparison.Ordinal) ||
+            // The matcher renders retrieved passages into the prompt as numbered evidence, and the
+            // tool-result dump it used to look for is gone. Keyed on the passage block, which is the
+            // stable signal that evidence is in the prompt.
+            if (request.Prompt.Contains("[Passage ", StringComparison.Ordinal) ||
+                request.Prompt.Contains("Tool 'SearchManuals' result:", StringComparison.Ordinal) ||
                 request.Prompt.Contains("Tool 'QueryFaultHistory' result:", StringComparison.Ordinal))
             {
                 return Task.FromResult(JsonResult($"{{\"EquipmentId\":\"{EquipmentId}\",\"ManualRevision\":\"rev-4\",\"MatchedSymptoms\":[\"overheating\",\"vibration\"],\"Reasoning\":\"Mock reasoning based on evidence.\",\"EvidenceChunks\":[{{\"ChunkId\":\"10101010-1010-1010-1010-101010101010\",\"Content\":\"Mock evidence for testing\",\"Score\":0.95}}]}}"));
