@@ -104,11 +104,20 @@ public sealed class SymptomMatcherAgentTests
         Assert.Single(requests);
         Assert.Contains("P-101 Centrifugal Pump Troubleshooting Guide", requests[0].Prompt);
         Assert.Contains("indicates cavitation", requests[0].Prompt);
+        // Two searches, pinned separately: the question as asked (no equipment filter, which is the
+        // search the rest of the app runs, so a cited passage can be opened from the same question)
+        // and the machine the user picked. The old assertion could not tell them apart.
         await toolDispatcher.Received(1).DispatchAsync(
             Arg.Is<ToolInvocationRequest>(request =>
                 request.ToolName == "SearchManuals"
                 && request.ArgumentsJson.Contains("vibrating")
-                && request.ArgumentsJson.Contains("P-101")),
+                && request.ArgumentsJson.Contains("\"equipmentId\":null")),
+            Arg.Any<CancellationToken>());
+        await toolDispatcher.Received(1).DispatchAsync(
+            Arg.Is<ToolInvocationRequest>(request =>
+                request.ToolName == "SearchManuals"
+                && request.ArgumentsJson.Contains("vibrating")
+                && request.ArgumentsJson.Contains("\"equipmentId\":\"P-101\"")),
             Arg.Any<CancellationToken>());
     }
 
