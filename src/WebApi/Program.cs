@@ -37,7 +37,7 @@ var builder = WebApplication.CreateBuilder(args);
 var jwtKey = builder.Configuration["Jwt:Key"];
 var defaultPlaceholder = "CHANGE_ME_TO_A_LONG_RANDOM_STRING_AT_LEAST_32_CHARS";
 
-if (builder.Environment.IsProduction() && 
+if (builder.Environment.IsProduction() &&
     (string.IsNullOrWhiteSpace(jwtKey) || jwtKey == defaultPlaceholder))
 {
     throw new InvalidOperationException(
@@ -87,7 +87,7 @@ builder.Services.AddOptions<BudgetOptions>()
 builder.Services.AddOptions<CostGovernorOptions>()
     .Bind(builder.Configuration.GetSection(CostGovernorOptions.SectionName));
 
-// Configure Rate Limiting 
+// Configure Rate Limiting
 builder.Services.AddRateLimiter(options =>
 {
     options.AddFixedWindowLimiter("fixed_ai", opt =>
@@ -97,7 +97,7 @@ builder.Services.AddRateLimiter(options =>
         opt.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
         opt.QueueLimit = 2;
     });
-    
+
     options.OnRejected = async (context, token) =>
     {
         context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
@@ -165,7 +165,7 @@ builder.Services.AddAuthorization(options =>
 });
 builder.Services.AddHealthChecks()
     .AddNpgSql(
-        builder.Configuration.GetConnectionString("DefaultConnection") 
+        builder.Configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException("DefaultConnection missing"),
         name: "postgres",
         tags: new[] { "db", "ready" })
@@ -289,7 +289,7 @@ var ollamaSection = builder.Configuration.GetSection("Llm:Ollama");
 if (!ollamaSection.Exists()) ollamaSection = builder.Configuration.GetSection("Ollama");
 var configuredModel = ollamaSection["EmbeddingModel"] ?? "mxbai-embed-large";
 
-// Map of known models and their dimensions. 
+// Map of known models and their dimensions.
 // If a user configures a model not in this list or with wrong dims, we block startup.
 var knownModels = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
 {
@@ -350,7 +350,7 @@ if (app.Environment.IsDevelopment())
 // Liveness probe: Only checks if the app is running (no dependencies)
 app.MapHealthChecks("/health/live", new HealthCheckOptions
 {
-    Predicate = _ => false 
+    Predicate = _ => false
 });
 
 // Readiness probe: Checks critical dependencies (DB + LLM)
@@ -402,7 +402,7 @@ app.MapSearchEndpoints();
 app.MapChatEndpoints();
 app.MapAiEndpoints();
 app.MapEquipmentEndpoints();
-app.MapMaintenanceEndpoints(); 
+app.MapMaintenanceEndpoints();
 app.MapWorkOrderEndpoints();
 app.MapConversationEndpoints();
 app.MapUsersEndpoints();
@@ -431,12 +431,12 @@ file sealed class ConfiguredLlmProvider(
         }
 
         Exception? lastException = null;
-        
+
         foreach (var providerName in providerChain)
         {
             var generationPort = providerFactory.GetProvider(providerName);
             var llmRequest = BuildRequest(request);
-            
+
             for (int attempt = 0; attempt <= _maxLlmRetries; attempt++)
             {
                 try
@@ -458,13 +458,13 @@ file sealed class ConfiguredLlmProvider(
                 catch (Exception ex) when (IsTransient(ex, cancellationToken) && attempt < _maxLlmRetries)
                 {
                     var delay = TimeSpan.FromMilliseconds(_baseDelayMs * Math.Pow(2, attempt));
-                    logger.LogWarning(ex, "Transient failure on {ProviderName} (attempt {Attempt}/{Max}). Retrying in {Delay}ms.", 
+                    logger.LogWarning(ex, "Transient failure on {ProviderName} (attempt {Attempt}/{Max}). Retrying in {Delay}ms.",
                         providerName, attempt + 1, _maxLlmRetries, delay.TotalMilliseconds);
                     await Task.Delay(delay, cancellationToken);
                 }
                 catch (Exception ex) when (IsTransient(ex, cancellationToken))
                 {
-                    logger.LogWarning(ex, "Transient failure on {ProviderName} after {Max} retries. Moving to next provider.", 
+                    logger.LogWarning(ex, "Transient failure on {ProviderName} after {Max} retries. Moving to next provider.",
                         providerName, _maxLlmRetries);
                     lastException = ex;
                     break; // Break out of retry loop, move to next provider in cascade
@@ -484,9 +484,9 @@ file sealed class ConfiguredLlmProvider(
         {
             throw new InvalidOperationException("ADR-004 Violation: LLM execution requires a valid Budget ReservationId.");
         }
-        
+
         Exception? lastException = null;
-        
+
         foreach (var providerName in providerChain)
         {
             var generationPort = providerFactory.GetProvider(providerName);
@@ -503,13 +503,13 @@ file sealed class ConfiguredLlmProvider(
                 catch (Exception ex) when (IsTransient(ex, cancellationToken) && attempt < _maxLlmRetries)
                 {
                     var delay = TimeSpan.FromMilliseconds(_baseDelayMs * Math.Pow(2, attempt));
-                    logger.LogWarning(ex, "Transient failure initializing stream on {ProviderName} (attempt {Attempt}/{Max}). Retrying in {Delay}ms.", 
+                    logger.LogWarning(ex, "Transient failure initializing stream on {ProviderName} (attempt {Attempt}/{Max}). Retrying in {Delay}ms.",
                         providerName, attempt + 1, _maxLlmRetries, delay.TotalMilliseconds);
                     await Task.Delay(delay, cancellationToken);
                 }
                 catch (Exception ex) when (IsTransient(ex, cancellationToken))
                 {
-                    logger.LogWarning(ex, "Transient failure initializing stream on {ProviderName} after {Max} retries. Moving to next provider.", 
+                    logger.LogWarning(ex, "Transient failure initializing stream on {ProviderName} after {Max} retries. Moving to next provider.",
                         providerName, _maxLlmRetries);
                     lastException = ex;
                     break; // Break out of retry loop, move to next provider in cascade
@@ -523,16 +523,67 @@ file sealed class ConfiguredLlmProvider(
             {
                 yield return new StreamingChunk(chunk.DeltaContent ?? string.Empty, chunk.IsFinished);
             }
-            
+
             yield break; // Successfully completed streaming from this provider
         }
 
         throw new InvalidOperationException("All LLM providers in the fallback chain failed.", lastException);
     }
 
-    private static bool IsTransient(Exception ex, CancellationToken cancellationToken) =>
-        !cancellationToken.IsCancellationRequested
-        && (ex is HttpRequestException or TaskCanceledException or TimeoutException);
+    /// <summary>
+    /// Whether a failed provider call is worth retrying, and worth trying on the next provider.
+    /// </summary>
+    /// <remarks>
+    /// A provider that answered with a status code has told us what kind of failure this is, and that
+    /// answer outranks the exception type: a 502 arrives as an HttpRequestException through
+    /// EnsureSuccessStatusCode, and so does a 400. A 5xx means the provider is unavailable, so it is
+    /// retried and then fallen back from. A 429 is a rate limit, which clears on its own, so it takes
+    /// the same backoff and then falls back too. Anything else in the 4xx range is a problem with the
+    /// request or the credentials: retrying it spends the same latency to fail again, and falling back
+    /// hides it behind a second provider that will reject it the same way.
+    /// </remarks>
+    private static bool IsTransient(Exception ex, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        if (TryGetStatusCode(ex, out var statusCode))
+        {
+            return statusCode >= 500 || statusCode == 429;
+        }
+
+        return ex is HttpRequestException or TaskCanceledException or TimeoutException;
+    }
+
+    /// <summary>
+    /// Reads an HTTP status code off an exception without depending on which client library threw it:
+    /// HttpRequestException carries one, and the OpenAI SDK's ClientResultException carries one in a
+    /// public Status property. A type that carries neither has no status to read.
+    /// </summary>
+    private static bool TryGetStatusCode(Exception ex, out int statusCode)
+    {
+        if (ex is HttpRequestException { StatusCode: { } httpStatusCode })
+        {
+            statusCode = (int)httpStatusCode;
+            return true;
+        }
+
+        var property = ex.GetType().GetProperty(
+                "Status", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+            ?? ex.GetType().GetProperty(
+                "StatusCode", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+
+        if (property?.GetValue(ex) is int value)
+        {
+            statusCode = value;
+            return true;
+        }
+
+        statusCode = 0;
+        return false;
+    }
 
     public Task<EmbeddingResult> GenerateEmbeddingAsync(
         string text,
