@@ -75,10 +75,16 @@ public sealed class PostgresKeywordSearchAdapter : IKeywordSearchPort
         }
 
         var rows = await candidates
+            // The english configuration drops stopwords and stems both sides, so "what is the NPSH
+            // required at rated flow" is a query about npsh, flow and pressure rather than a query
+            // that also demands the words "what", "is" and "the" inside one 500 character chunk.
+            // It is still an AND over the remaining terms: every content word has to appear, which
+            // is what keeps the fused score meaningful. A question made only of stopwords produces
+            // an empty tsquery and matches nothing, which is the right answer for it.
             // EF.Functions MUST be inside the expression tree to translate to SQL
             .Where(candidate => EF.Functions
-                .ToTsVector("simple", candidate.Chunk.Content)
-                .Matches(EF.Functions.WebSearchToTsQuery("simple", queryText)))
+                .ToTsVector("english", candidate.Chunk.Content)
+                .Matches(EF.Functions.WebSearchToTsQuery("english", queryText)))
             .Select(candidate => new
             {
                 ChunkId = candidate.Chunk.Id,
@@ -88,8 +94,8 @@ public sealed class PostgresKeywordSearchAdapter : IKeywordSearchPort
                 Section = candidate.Chunk.Metadata.Section,
                 DocumentTitle = candidate.Document.Title,
                 Rank = EF.Functions
-                    .ToTsVector("simple", candidate.Chunk.Content)
-                    .Rank(EF.Functions.WebSearchToTsQuery("simple", queryText))
+                    .ToTsVector("english", candidate.Chunk.Content)
+                    .Rank(EF.Functions.WebSearchToTsQuery("english", queryText))
             })
             .OrderByDescending(row => row.Rank)
             .ThenBy(row => row.ChunkId)
