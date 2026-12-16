@@ -35,6 +35,8 @@ public sealed class DiagnosticSafetyPlannerAgent(
     private const string SystemPrompt = """
         You are an Industrial Safety & Diagnostic Planner.
         Create a diagnostic plan for the equipment using the matched symptoms and any tool results supplied.
+        The plan must contain at most 8 steps, ordered by diagnostic value (highest first).
+        Merge related checks into a single step rather than splitting them into separate steps.
         Extract every applicable safety prerequisite and mark each mandatory prerequisite with IsMandatory true.
         Safety prerequisites are critical to the FR-026 safety gate and must never be omitted or weakened.
         Use only the supplied context. Do not invent equipment details, faults, hazards, procedures, or evidence.
@@ -85,7 +87,7 @@ public sealed class DiagnosticSafetyPlannerAgent(
             var toolsForCall = iteration < _maxIterations ? AllowedTools : null;
             var completion = await AgentEventRecorder.CompleteAsync(
                 llmProvider,
-                new CompletionRequest(currentPrompt, currentSystemPrompt, Tools: toolsForCall, MaxTokens: 800),
+                new CompletionRequest(currentPrompt, currentSystemPrompt, Tools: toolsForCall, MaxTokens: 1800),
                 context,
                 Name,
                 iteration,
@@ -153,7 +155,7 @@ public sealed class DiagnosticSafetyPlannerAgent(
 
                 var finalCompletion = await AgentEventRecorder.CompleteAsync(
                     llmProvider,
-                    new CompletionRequest(promptForAttempt, SystemPrompt, MaxTokens: 800),
+                    new CompletionRequest(promptForAttempt, SystemPrompt, MaxTokens: 1800),
                     context,
                     Name,
                     iteration + attempt,

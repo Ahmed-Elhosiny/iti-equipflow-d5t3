@@ -179,7 +179,7 @@ public sealed class SequentialSupervisorOrchestrator(
                 catch (Exception ex) { logger.LogWarning(ex, "Failed to write successful workflow result to semantic cache."); }
             }
 
-            return WorkflowResult.PendingApproval(workOrderResult.Output);
+            return WorkflowResult.PendingApproval(workOrderResult.Output, diagnosticResult.Output);
         }
         catch (OperationCanceledException exception) when (workflowToken.IsCancellationRequested)
         {
@@ -437,8 +437,8 @@ public record WorkflowResult(
     DiagnosticPlanOutput? DiagnosticPlan = null,
     IReadOnlyList<EquipFlow.Domain.Search.SearchResult>? FallbackSearchResults = null)
 {
-    public static WorkflowResult PendingApproval(WorkOrderOutput draft) =>
-        new(WorkflowStatus.PendingApproval, draft, null, "success");
+    public static WorkflowResult PendingApproval(WorkOrderOutput draft, DiagnosticPlanOutput? diagnosticPlan = null) =>
+    new(WorkflowStatus.PendingApproval, draft, null, "success", DiagnosticPlan: diagnosticPlan);
 
     public static WorkflowResult BudgetExhausted(string reason, decimal estimatedCost, decimal remainingBudget) =>
         new(WorkflowStatus.BudgetExhausted, null, reason, "budget_exhausted", estimatedCost, remainingBudget);
