@@ -14,6 +14,8 @@ public static class SearchServiceCollectionExtensions
         services.AddScoped<IKeywordSearchPort, PostgresKeywordSearchAdapter>();
         services.AddSingleton<ReciprocalRankFusionService>();
         services.AddScoped<IRerankerPort, NoOpReranker>();
+        services.AddScoped<ICorpusTagLookup, CorpusTagLookup>();
+        services.AddScoped<CorpusScopeGate>();
 
         return services;
     }
