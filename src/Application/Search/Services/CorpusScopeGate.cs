@@ -1,4 +1,5 @@
 using EquipFlow.Application.Search.Ports;
+using Microsoft.Extensions.Logging;
 
 namespace EquipFlow.Application.Search.Services;
 
@@ -13,10 +14,12 @@ namespace EquipFlow.Application.Search.Services;
 public sealed class CorpusScopeGate
 {
     private readonly ICorpusTagLookup _tagLookup;
+    private readonly ILogger<CorpusScopeGate>? _logger;
 
-    public CorpusScopeGate(ICorpusTagLookup tagLookup)
+    public CorpusScopeGate(ICorpusTagLookup tagLookup, ILogger<CorpusScopeGate>? logger = null)
     {
         _tagLookup = tagLookup ?? throw new ArgumentNullException(nameof(tagLookup));
+        _logger = logger;
     }
 
     /// <summary>
@@ -44,6 +47,10 @@ public sealed class CorpusScopeGate
             // not cover; it is not a dependency retrieval should die on. If the corpus cannot be
             // read, the question goes through the normal path, which still has the groundedness
             // gate behind it. Refusing here would turn a database hiccup into a wrong refusal.
+            // Logged, because a gate that is silently off is a gate nobody knows is off.
+            _logger?.LogWarning(
+                exception,
+                "Absent-equipment gate could not read the corpus and let the question through unchecked.");
             return null;
         }
 
