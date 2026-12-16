@@ -1,8 +1,8 @@
-using System.Text;
 using System.Text.Json;
 using EquipFlow.Application.Agentic.Abstractions;
 using EquipFlow.Application.Agentic.Contracts;
 using EquipFlow.Application.Agentic.Events;
+using EquipFlow.Application.Agentic.Services;
 using EquipFlow.Application.Options;
 using EquipFlow.Application.Prompts;
 using EquipFlow.Application.Tools.Definitions;
@@ -133,7 +133,7 @@ public sealed class SymptomMatcherAgent(
         for (int attempt = 0; attempt <= _maxRetries; attempt++)
         {
             string textToParse;
-            
+
             if (attempt == 0)
             {
                 textToParse = finalText;
@@ -149,7 +149,7 @@ public sealed class SymptomMatcherAgent(
                     Name,
                     iteration + attempt,
                     cancellationToken);
-                    
+
                 textToParse = finalCompletion.Text;
             }
 
@@ -210,16 +210,28 @@ public sealed class SymptomMatcherAgent(
         IAgentContext context,
         CancellationToken cancellationToken)
     {
-        var evidence = await SearchManualsAsync(input.EquipmentIdHint, input, context, cancellationToken);
+        // The question as asked, searched exactly the way the rest of the app searches it, so every
+        // passage the plan cites is one the user can open from the same question.
+        var plain = await SearchManualsAsync(null, input, context, cancellationToken);
 
-        // The hint is a focus, not a fence: plant-wide procedures carry no equipment tag, so a hint
-        // that matches nothing must not leave the agent with no evidence at all.
-        if (evidence.Count == 0 && !string.IsNullOrWhiteSpace(input.EquipmentIdHint))
+        // The machine the user picked, on top of it. The hint is a focus, not a fence: plant-wide
+        // procedures carry no equipment tag, so it must never narrow the evidence to nothing.
+        if (string.IsNullOrWhiteSpace(input.EquipmentIdHint))
         {
-            evidence = await SearchManualsAsync(null, input, context, cancellationToken);
+            return plain;
         }
 
-        return evidence;
+        var hinted = await SearchManualsAsync(input.EquipmentIdHint, input, context, cancellationToken);
+        if (hinted.Count == 0)
+        {
+            return plain;
+        }
+
+        // Plain results first. They are the ones the rest of the app shows for this question, so a
+        // step resolved to one of them can be opened by the user from the same question; the
+        // machine's own passages follow and are still in front of the model.
+        var seen = plain.Select(chunk => chunk.ChunkId).ToHashSet();
+        return [.. plain, .. hinted.Where(chunk => seen.Add(chunk.ChunkId))];
     }
 
     private async Task<IReadOnlyList<EvidenceChunk>> SearchManualsAsync(
@@ -270,37 +282,7 @@ public sealed class SymptomMatcherAgent(
         template
             .Replace("{SymptomDescription}", input.SymptomDescription, StringComparison.Ordinal)
             .Replace("{EquipmentId}", input.EquipmentIdHint ?? "unknown", StringComparison.Ordinal)
-            .Replace("{Evidence}", RenderEvidence(evidence), StringComparison.Ordinal);
-
-    /// <summary>
-    /// Renders the passages the agent is grounding on, with the chunk id the output contract asks
-    /// the model to cite, so the model never has to parse tool JSON to find its evidence.
-    /// </summary>
-    private static string RenderEvidence(IReadOnlyList<EvidenceChunk> evidence)
-    {
-        if (evidence.Count == 0)
-        {
-            return "No evidence retrieved yet.";
-        }
-
-        var builder = new StringBuilder();
-        for (var index = 0; index < evidence.Count; index++)
-        {
-            var chunk = evidence[index];
-            var section = string.IsNullOrWhiteSpace(chunk.Section) ? "General" : chunk.Section;
-
-            builder.Append("[Passage ").Append(index + 1).Append("] id=").Append(chunk.ChunkId)
-                .Append(" | ").Append(chunk.DocumentTitle).Append(" - ").Append(section);
-            if (chunk.Page is > 0)
-            {
-                builder.Append(" (page ").Append(chunk.Page.Value).Append(')');
-            }
-
-            builder.Append('\n').Append(chunk.Content).Append("\n\n");
-        }
-
-        return builder.ToString().TrimEnd();
-    }
+            .Replace("{Evidence}", EvidencePromptRenderer.Render(evidence), StringComparison.Ordinal);
 
     private ToolInvocationContext CreateInvocationContext(IAgentContext context) =>
         new(
@@ -311,6 +293,16 @@ public sealed class SymptomMatcherAgent(
             Name,
             context.CorrelationId);
 
+    /// <summary>
+    /// Reads the passages out of a SearchManuals tool result.
+    /// </summary>
+    /// <remarks>
+    /// The tool result is JSON this agent does not serialise itself, so nothing here assumes the
+    /// casing of a property name or the kind of a value: the real executor writes PascalCase with
+    /// GUID values, another producer writes camelCase with string ids, and a chunk that cannot be
+    /// read is skipped instead of failing the whole step. Reading it strictly is how a search that
+    /// returned passages ends up looking like a search that returned nothing.
+    /// </remarks>
     private static List<EvidenceChunk> ReadEvidence(string? resultJson)
     {
         var chunks = new List<EvidenceChunk>();
