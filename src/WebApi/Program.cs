@@ -218,7 +218,9 @@ builder.Services.AddLLMProviders(builder.Configuration);
 
 // >>> LLM PROVIDER SELECTION: one config shape, everything under "Llm:" <<<
 var primaryProvider = builder.Configuration["Llm:DefaultProvider"] ?? "Ollama";
-var fallbackProvider = builder.Configuration["Llm:FallbackProvider"] ?? "Mock";
+// No fallback unless one is configured. Defaulting to Mock meant a dead primary provider was
+// answered with canned fiction instead of failing.
+var fallbackProvider = builder.Configuration["Llm:FallbackProvider"] ?? string.Empty;
 
 // Zero-config guard: the OpenAI adapter throws in its constructor when no key is configured.
 // Without a real key we must never route to OpenAI, or the first AI request (and the health
@@ -238,12 +240,17 @@ if (!hasUsableOpenAiKey && string.Equals(fallbackProvider, "OpenAI", StringCompa
     fallbackProvider = "Mock";
 }
 
-if (string.Equals(fallbackProvider, primaryProvider, StringComparison.OrdinalIgnoreCase))
+if (!string.IsNullOrWhiteSpace(fallbackProvider)
+    && string.Equals(fallbackProvider, primaryProvider, StringComparison.OrdinalIgnoreCase))
 {
     fallbackProvider = string.Equals(primaryProvider, "Mock", StringComparison.OrdinalIgnoreCase) ? "Ollama" : "Mock";
 }
 
-var providerChain = new List<string> { primaryProvider, fallbackProvider };
+var providerChain = new List<string> { primaryProvider };
+if (!string.IsNullOrWhiteSpace(fallbackProvider))
+{
+    providerChain.Add(fallbackProvider);
+}
 // >>> END LLM PROVIDER SELECTION <<<
 
 builder.Services.AddScoped<ILLMProvider>(serviceProvider =>

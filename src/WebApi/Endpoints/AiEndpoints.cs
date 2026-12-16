@@ -322,6 +322,18 @@ public static class AiEndpoints
                 null,
                 runCts.Token);
 
+            // The mock provider returns canned JSON with invented evidence scored high enough to pass
+            // the groundedness gate. Handing that back as a diagnosis would be a fabricated answer, so
+            // the run fails honestly instead. Same shape as /api/chat/ask uses when it refuses a mock
+            // completion, with a detail line the UI can show. This is a failure, not a refusal.
+            if (workflowResult.UsedMockProvider)
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status503ServiceUnavailable,
+                    title: "A grounded answer is unavailable.",
+                    detail: "The model provider is unavailable, so no diagnosis was produced. Nothing was checked against the manuals and no work order was drafted.");
+            }
+
             return workflowResult.Status switch
             {
                 WorkflowStatus.PendingApproval
