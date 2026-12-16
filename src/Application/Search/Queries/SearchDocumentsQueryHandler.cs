@@ -20,6 +20,7 @@ public sealed class SearchDocumentsQueryHandler
     private readonly IKeywordSearchPort _keywordSearchPort;
     private readonly ReciprocalRankFusionService _fusionService;
     private readonly IRerankerPort? _rerankerPort;
+    private readonly CorpusScopeGate _scopeGate;
     private readonly double _relevanceThreshold;
 
     public SearchDocumentsQueryHandler(
@@ -28,6 +29,7 @@ public sealed class SearchDocumentsQueryHandler
         IKeywordSearchPort keywordSearchPort,
         ReciprocalRankFusionService fusionService,
         IOptions<AgenticOptions> options,
+        CorpusScopeGate scopeGate,
         IRerankerPort? rerankerPort = null)
     {
         _embeddingPort = embeddingPort;
@@ -35,6 +37,7 @@ public sealed class SearchDocumentsQueryHandler
         _keywordSearchPort = keywordSearchPort;
         _fusionService = fusionService;
         _rerankerPort = rerankerPort;
+        _scopeGate = scopeGate;
         _relevanceThreshold = options.Value.MinRelevanceScore;
     }
 
@@ -42,6 +45,16 @@ public sealed class SearchDocumentsQueryHandler
         SearchDocumentsQuery request,
         CancellationToken cancellationToken)
     {
+        // A machine the corpus has no document for is refused here, before retrieval and before
+        // any score is computed. This is the check a relevance threshold cannot make.
+        var absentEquipment = await _scopeGate.FindAbsentEquipmentAsync(
+            request.QueryText,
+            cancellationToken);
+        if (absentEquipment is not null)
+        {
+            return SearchDocumentsQueryResult.Refused(CorpusScopeGate.RefusalReason(absentEquipment));
+        }
+
         var query = SearchQuery.Create(request.QueryText, request.TopK, request.Filters);
         var embeddings = await _embeddingPort.GenerateEmbeddingsAsync(
             [request.QueryText],

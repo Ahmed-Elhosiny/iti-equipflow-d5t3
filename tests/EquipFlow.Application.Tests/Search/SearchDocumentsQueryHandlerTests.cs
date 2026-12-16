@@ -67,6 +67,7 @@ public sealed class SearchDocumentsQueryHandlerTests
             keywordSearchPort,
             new ReciprocalRankFusionService(),
             testOptions,
+            KnownTags(),
             rerankerPort);
 
         // Act
@@ -186,11 +187,63 @@ public sealed class SearchDocumentsQueryHandlerTests
                 keywordSearchPort,
                 new ReciprocalRankFusionService(),
                 testOptions,
+                KnownTags(),
                 rerankerPort),
             embeddingPort,
             vectorSearchPort,
             keywordSearchPort,
             rerankerPort);
+    }
+
+    [Fact]
+    public async Task HandleAsync_RefusesWhenTheQuestionNamesEquipmentTheCorpusDoesNotCover()
+    {
+        // Arrange: the corpus knows no tags at all, so any tag the question names is absent.
+        var embeddingPort = Substitute.For<IEmbeddingPort>();
+        var vectorSearchPort = Substitute.For<IVectorSearchPort>();
+        var keywordSearchPort = Substitute.For<IKeywordSearchPort>();
+        var tagLookup = Substitute.For<ICorpusTagLookup>();
+        tagLookup
+            .FindKnownAsync(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlySet<string>>(
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase)));
+
+        var handler = new SearchDocumentsQueryHandler(
+            embeddingPort,
+            vectorSearchPort,
+            keywordSearchPort,
+            new ReciprocalRankFusionService(),
+            Microsoft.Extensions.Options.Options.Create(new AgenticOptions { MinRelevanceScore = 0.0 }),
+            new CorpusScopeGate(tagLookup));
+
+        // Act
+        var result = await handler.Handle(
+            new SearchDocumentsQuery("What is the casing bolt torque on the K-501 compressor?"),
+            CancellationToken.None);
+
+        // Assert
+        Assert.True(result.IsRefusal);
+        Assert.Empty(result.Results);
+        Assert.Contains("K-501", result.RefusalReason);
+        await embeddingPort.DidNotReceive().GenerateEmbeddingsAsync(
+            Arg.Any<IReadOnlyList<string>>(),
+            Arg.Any<CancellationToken>());
+        await vectorSearchPort.DidNotReceive().SearchAsync(
+            Arg.Any<SearchQuery>(),
+            Arg.Any<ReadOnlyMemory<float>>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    private static CorpusScopeGate KnownTags()
+    {
+        var tagLookup = Substitute.For<ICorpusTagLookup>();
+        tagLookup
+            .FindKnownAsync(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult<IReadOnlySet<string>>(
+                new HashSet<string>(
+                    call.ArgAt<IReadOnlyCollection<string>>(0),
+                    StringComparer.OrdinalIgnoreCase)));
+        return new CorpusScopeGate(tagLookup);
     }
 
     private static RetrievedChunk CreateChunk() => new(
