@@ -235,15 +235,22 @@ if (!hasUsableOpenAiKey && string.Equals(primaryProvider, "OpenAI", StringCompar
     primaryProvider = "Ollama";
 }
 
+// The mock is the last resort in Development only. Outside Development it must stay unreachable,
+// which is also what the provider factory enforces when something asks for it by name.
+var mockProviderEnabled = bool.TryParse(builder.Configuration["Llm:Mock:Enabled"], out var mockEnabledValue)
+    && mockEnabledValue;
+
 if (!hasUsableOpenAiKey && string.Equals(fallbackProvider, "OpenAI", StringComparison.OrdinalIgnoreCase))
 {
-    fallbackProvider = "Mock";
+    fallbackProvider = mockProviderEnabled ? "Mock" : string.Empty;
 }
 
 if (!string.IsNullOrWhiteSpace(fallbackProvider)
     && string.Equals(fallbackProvider, primaryProvider, StringComparison.OrdinalIgnoreCase))
 {
-    fallbackProvider = string.Equals(primaryProvider, "Mock", StringComparison.OrdinalIgnoreCase) ? "Ollama" : "Mock";
+    fallbackProvider = string.Equals(primaryProvider, "Mock", StringComparison.OrdinalIgnoreCase)
+        ? "Ollama"
+        : (mockProviderEnabled ? "Mock" : string.Empty);
 }
 
 var providerChain = new List<string> { primaryProvider };
