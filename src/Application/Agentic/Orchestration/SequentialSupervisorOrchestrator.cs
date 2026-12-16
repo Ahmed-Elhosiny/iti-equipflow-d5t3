@@ -2,6 +2,7 @@ using System.Diagnostics;
 using EquipFlow.Application.Agentic.Abstractions;
 using EquipFlow.Application.Agentic.Contracts;
 using EquipFlow.Application.Agentic.Events;
+using EquipFlow.Application.Agentic.Services;
 using EquipFlow.Application.Ports;
 using EquipFlow.Application.Search.Queries;
 using MediatR;
@@ -17,7 +18,7 @@ public sealed class SequentialSupervisorOrchestrator(
     IAgentEventStore agentEventStore,
     ISender sender,
     ITokenEstimator tokenEstimator,
-    Microsoft.Extensions.Options.IOptions<EquipFlow.Application.Options.OpenAIOptions> openAiOptions, 
+    Microsoft.Extensions.Options.IOptions<EquipFlow.Application.Options.OpenAIOptions> openAiOptions,
     Microsoft.Extensions.Options.IOptions<EquipFlow.Application.Options.AgenticOptions> agenticOptions,
     ILogger<SequentialSupervisorOrchestrator> logger,
     ICachePort? cachePort = null)
@@ -56,8 +57,8 @@ public sealed class SequentialSupervisorOrchestrator(
             0,
             request.SymptomDescription,
             (int)WorkflowTimeout.TotalMilliseconds,
-            resolvedUserId)); 
-            
+            resolvedUserId));
+
         onEvent?.Invoke(collectedEvents.Last());
 
         using var workflowTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -84,7 +85,7 @@ public sealed class SequentialSupervisorOrchestrator(
                 outputSummary = "Semantic cache hit.";
                 return WorkflowResult.Cached(step1Gov.CachedResponse!);
             }
-            
+
             if (step1Gov?.Status == CostGovernorStatus.Blocked)
             {
                 finalStatus = AgentRunStatus.BudgetExhausted;
@@ -110,7 +111,7 @@ public sealed class SequentialSupervisorOrchestrator(
             {
                 finalStatus = AgentRunStatus.Refused;
                 finalError = "Insufficient evidence to generate a safe diagnostic plan.";
-                // We return the Refused status with the reason code. 
+                // We return the Refused status with the reason code.
                 // The client will see the ungrounded_response reason code.
                 return WorkflowResult.Refused(finalError);
             }
@@ -122,7 +123,8 @@ public sealed class SequentialSupervisorOrchestrator(
                 new DiagnosticPlanInput(
                     symptomResult.Output.EquipmentId,
                     symptomResult.Output.ManualRevision,
-                    symptomResult.Output.MatchedSymptoms),
+                    symptomResult.Output.MatchedSymptoms,
+                    symptomResult.Output.EvidenceChunks),
                 step2InputText,
                 resolvedUserId,
                 correlationId.ToString(),
@@ -143,6 +145,13 @@ public sealed class SequentialSupervisorOrchestrator(
                 finalStatus = AgentRunStatus.Failed;
                 return WorkflowResult.Failed(diagnosticResult.Error);
             }
+
+            // A step's passage is resolved here, from the passages the plan was written from, rather
+            // than trusted from the model: a small model omits or invents the identifier, and an id
+            // that resolves to nothing renders as a plan with no sources behind it.
+            var diagnosticPlan = DiagnosticStepEvidenceResolver.AttachEvidence(
+                diagnosticResult.Output,
+                symptomResult.Output.EvidenceChunks);
 
             // --- STEP 3: Work Order Generator ---
             var step3InputText = $"{symptomResult.Output.EquipmentId} {diagnosticResult.Output.Reasoning}";
@@ -173,7 +182,7 @@ public sealed class SequentialSupervisorOrchestrator(
                 finalStatus = AgentRunStatus.PartialSuccess;
                 finalError = workOrderResult.Error;
                 outputSummary = "Diagnostic plan produced; work order generation degraded.";
-                return WorkflowResult.PartialSuccess(diagnosticResult.Output, workOrderResult.Error, usedMockProvider);
+                return WorkflowResult.PartialSuccess(diagnosticPlan, workOrderResult.Error, usedMockProvider);
             }
 
             finalStatus = AgentRunStatus.Success;
@@ -185,7 +194,7 @@ public sealed class SequentialSupervisorOrchestrator(
                 catch (Exception ex) { logger.LogWarning(ex, "Failed to write successful workflow result to semantic cache."); }
             }
 
-            return WorkflowResult.PendingApproval(workOrderResult.Output, diagnosticResult.Output, usedMockProvider);
+            return WorkflowResult.PendingApproval(workOrderResult.Output, diagnosticPlan, usedMockProvider);
         }
         catch (OperationCanceledException exception) when (workflowToken.IsCancellationRequested)
         {
@@ -196,7 +205,7 @@ public sealed class SequentialSupervisorOrchestrator(
                 finalError = "User cancelled the operation.";
                 return WorkflowResult.Cancelled();
             }
-            
+
             finalStatus = AgentRunStatus.Timeout;
             finalError = exception.Message;
             return WorkflowResult.Failed("Workflow timed out.");
@@ -218,7 +227,7 @@ public sealed class SequentialSupervisorOrchestrator(
                 workflowStopwatch.ElapsedMilliseconds,
                 finalError,
                 outputSummary);
-                
+
             collectedEvents.Add(completedEvent);
             onEvent?.Invoke(completedEvent);
 
@@ -261,7 +270,7 @@ public sealed class SequentialSupervisorOrchestrator(
                 var agentResult = await ExecuteStepAsync(agent, input, eventCollector, workflowToken, stepIndex);
 
         var stepLlmCalls = eventCollector.CollectedEvents.OfType<LlmCallCompleted>().Skip(eventsBefore).ToArray();
-        
+
         if (stepLlmCalls.Length > 0)
         {
             var actualUsage = EquipFlow.Domain.Budget.ValueObjects.TokenUsage.FromActual(
@@ -294,7 +303,7 @@ public sealed class SequentialSupervisorOrchestrator(
         try
         {
             var searchResult = await sender.Send(new SearchDocumentsQuery(symptomDescription, TopK: 5), cancellationToken);
-            
+
             if (searchResult.IsRefusal || searchResult.Results is null || searchResult.Results.Count == 0)
             {
                 logger.LogWarning("RAG fallback failed or found no relevant documents: {Reason}", searchResult.RefusalReason);
@@ -302,18 +311,18 @@ public sealed class SequentialSupervisorOrchestrator(
             }
 
             var correlationId = Guid.TryParse(eventCollector.CorrelationId, out var parsed) ? parsed : Guid.NewGuid();
-            
+
             foreach (var result in searchResult.Results)
             {
-                // Map SearchResult to CitationAttached safely using reflection to avoid compile errors 
+                // Map SearchResult to CitationAttached safely using reflection to avoid compile errors
                 // if your SearchResult record uses slightly different property names (e.g. DocumentId vs SourceDocument).
                 var chunkId = result.GetType().GetProperty("ChunkId")?.GetValue(result)?.ToString() ?? "unknown";
-                var sourceDoc = result.GetType().GetProperty("SourceDocument")?.GetValue(result)?.ToString() 
-                             ?? result.GetType().GetProperty("DocumentTitle")?.GetValue(result)?.ToString() 
+                var sourceDoc = result.GetType().GetProperty("SourceDocument")?.GetValue(result)?.ToString()
+                             ?? result.GetType().GetProperty("DocumentTitle")?.GetValue(result)?.ToString()
                              ?? result.GetType().GetProperty("DocumentId")?.GetValue(result)?.ToString() ?? "unknown";
                 var score = (double)(result.GetType().GetProperty("Score")?.GetValue(result) ?? result.GetType().GetProperty("RelevanceScore")?.GetValue(result) ?? 0.0);
-                var excerpt = result.GetType().GetProperty("Excerpt")?.GetValue(result)?.ToString() 
-                           ?? result.GetType().GetProperty("Text")?.GetValue(result)?.ToString() 
+                var excerpt = result.GetType().GetProperty("Excerpt")?.GetValue(result)?.ToString()
+                           ?? result.GetType().GetProperty("Text")?.GetValue(result)?.ToString()
                            ?? result.GetType().GetProperty("Content")?.GetValue(result)?.ToString() ?? "";
 
                 eventCollector.Add(new CitationAttached(
@@ -361,7 +370,7 @@ public sealed class SequentialSupervisorOrchestrator(
         {
             var result = await agent.ExecuteAsync(input, eventCollector, stepTimeout.Token);
             var success = result.Error is null;
-            
+
             eventCollector.Add(new AgentStepCompleted(
                 correlationId,
                 DateTimeOffset.UtcNow,
@@ -379,7 +388,7 @@ public sealed class SequentialSupervisorOrchestrator(
             var timedOut = workflowToken.IsCancellationRequested
                 ? "Agent execution stopped because the workflow timed out."
                 : $"Agent execution timed out after {AgentTimeout.TotalSeconds} seconds.";
-                
+
             eventCollector.Add(new AgentStepCompleted(
                 correlationId,
                 DateTimeOffset.UtcNow,
@@ -422,7 +431,7 @@ public sealed class SequentialSupervisorOrchestrator(
         public string UserRole => source.UserRole;
         public string? ReservationId { get; set; }
 
-        public void Add(AgentEventBase @event) 
+        public void Add(AgentEventBase @event)
         {
             collectedEvents.Add(@event);
             onEvent?.Invoke(@event);
@@ -470,7 +479,7 @@ public record WorkflowResult(
 
     public static WorkflowResult Refused(string reason, IReadOnlyList<EquipFlow.Domain.Search.SearchResult>? insufficientCitations = null) =>
         new(WorkflowStatus.Refused, null, reason, "ungrounded_response", FallbackSearchResults: insufficientCitations);
-        
+
     public static WorkflowResult Cancelled() =>
         new(WorkflowStatus.Cancelled, null, "The operation was cancelled by the user.", "user_cancelled");
 }

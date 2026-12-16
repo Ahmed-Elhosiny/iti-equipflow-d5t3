@@ -2,6 +2,7 @@ using System.Text.Json;
 using EquipFlow.Application.Agentic.Abstractions;
 using EquipFlow.Application.Agentic.Contracts;
 using EquipFlow.Application.Agentic.Events;
+using EquipFlow.Application.Agentic.Services;
 using EquipFlow.Application.Options;
 using EquipFlow.Application.Tools.Definitions;
 using EquipFlow.Application.Tools.Ports;
@@ -40,6 +41,8 @@ public sealed class DiagnosticSafetyPlannerAgent(
         Extract every applicable safety prerequisite and mark each mandatory prerequisite with IsMandatory true.
         Safety prerequisites are critical to the FR-026 safety gate and must never be omitted or weakened.
         Use only the supplied context. Do not invent equipment details, faults, hazards, procedures, or evidence.
+        Every step must carry the identifier of the passage it came from in EvidenceChunkId: copy the id exactly as it
+        appears in the passage list, without reformatting it. Use null only when no listed passage supports the step.
         Return strictly valid JSON only. Do not include Markdown, commentary, or additional properties.
         The JSON must match this DiagnosticPlanOutput contract exactly:
         {
@@ -70,6 +73,9 @@ public sealed class DiagnosticSafetyPlannerAgent(
 
             Matched symptoms and faults:
             {JsonSerializer.Serialize(input.Symptoms, JsonOptions)}
+
+            Manual passages retrieved for this request (the only manual evidence for the plan):
+            {EvidencePromptRenderer.Render(input.Evidence)}
 
             No tool results have been retrieved yet.
             """;
@@ -127,7 +133,7 @@ public sealed class DiagnosticSafetyPlannerAgent(
                 "No tool results have been retrieved yet.",
                 string.Join("\n\n", toolResults),
                 StringComparison.Ordinal);
-            
+
             currentSystemPrompt = SystemPrompt + "\nEvidence has been retrieved. Do not call any more tools. Return the final JSON diagnostic plan now.";
         }
 
@@ -144,7 +150,7 @@ public sealed class DiagnosticSafetyPlannerAgent(
         for (int attempt = 0; attempt <= _maxRetries; attempt++)
         {
             string textToParse;
-            
+
             if (attempt == 0)
             {
                 textToParse = finalText;
@@ -160,7 +166,7 @@ public sealed class DiagnosticSafetyPlannerAgent(
                     Name,
                     iteration + attempt,
                     cancellationToken);
-                    
+
                 textToParse = finalCompletion.Text;
             }
 
