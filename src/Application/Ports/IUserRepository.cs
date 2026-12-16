@@ -7,4 +7,9 @@ public interface IUserRepository
     Task<User?> GetByUsernameAsync(string username, CancellationToken ct);
     Task<User?> GetByIdAsync(Guid id, CancellationToken ct);
     Task AddAsync(User user, CancellationToken ct);
+
+    /// <summary>
+    /// True when an account already uses this username, ignoring case.
+    /// </summary>
+    Task<bool> UsernameExistsAsync(string username, CancellationToken ct);
 }
