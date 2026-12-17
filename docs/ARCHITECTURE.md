@@ -31,7 +31,7 @@ graph TD
         Domain["Domain Layer<br/>(Entities, Value Objects)"]
         Infra["Infrastructure Layer<br/>(EF Core, Adapters)"]
     end
-    
+
     DB[("PostgreSQL + pgvector")]
     LLM["External LLM APIs"]
 
@@ -64,11 +64,11 @@ graph TD
     Orchestrator -->|Execute Step| SymptomAgent
     Orchestrator -->|Execute Step| PlannerAgent
     Orchestrator -->|Execute Step| WOAgent
-    
+
     SymptomAgent -->|Invoke Tools| ToolDispatcher
     PlannerAgent -->|Invoke Tools| ToolDispatcher
     WOAgent -->|Invoke Tools| ToolDispatcher
-    
+
     ToolDispatcher -->|Search| RAGPipeline
 ```
 
@@ -90,19 +90,19 @@ sequenceDiagram
     API->>Orch: Start Run
     Orch->>CG: Pre-flight Token Estimate
     CG-->>Orch: Reservation OK
-    
+
     Orch->>Agent1: Execute (SearchManuals)
     Agent1-->>Orch: Ranked Faults + Citations
-    
+
     Orch->>Agent2: Execute (GetEquipmentSpecs)
     Agent2-->>Orch: Diagnostic Plan + Safety Prerequisites
-    
+
     Orch->>Agent3: Execute (DraftWorkOrder)
     Agent3-->>Orch: Work Order Draft
-    
+
     Orch-->>API: Run Completed (Draft)
     API-->>User: Work Order Draft + Citations
-    
+
     Note over User,DB: Human-in-the-Loop Approval Gate
     User->>API: POST /work-orders/{id}/approve
     API->>DB: Dispatch Work Order
@@ -149,16 +149,16 @@ erDiagram
     EQUIPMENT ||--o{ WORK_ORDER : "has"
     WORK_ORDER ||--o{ SAFETY_PREREQUISITE : "requires"
     WORK_ORDER ||--o{ APPROVAL_ACTION : "audited by"
-    
+
     USER ||--|| USER_BUDGET : "owns"
     USER ||--o{ BUDGET_INCREASE_REQUEST : "requests"
     USER ||--o{ WORK_ORDER : "creates"
-    
+
     DOCUMENT ||--o{ DOCUMENT_CHUNK : "contains"
-    
+
     USER ||--o{ CONVERSATION : "participates in"
     CONVERSATION ||--o{ CONVERSATION_MESSAGE : "has"
-    
+
     USER_BUDGET ||--o{ RUN_SPEND : "tracks"
 
     EQUIPMENT {
@@ -195,6 +195,21 @@ graph TD
     Infra -->|Depends on| App
     Infra -->|Depends on| Domain
     App -->|Depends on| Domain
-    
+
     Domain -.->|ZERO Dependencies| None((None))
 ```
+
+## 7. Per-request model selection and routing
+
+A completion request can name the model it should run on. `LLMRequest.Model` carries it,
+`ConfiguredLlmProvider` passes it through `BuildRequest`, and each adapter uses the named model when
+one is given and the provider's configured model otherwise. Both adapters report the model they
+actually used in `ModelIdentifier`, so cost attribution follows the call rather than the
+configuration.
+
+What is deliberately not implemented yet: routing. Nothing sets `Model`, and `IModelRouter` still
+returns price tiers (`gpt-4o-mini`, `Ollama`) rather than model ids a given provider can serve. A
+tier becomes a model id only through an explicit per-provider mapping with a documented fallback to
+that provider's configured model, and choosing when the system may trade quality for price is a
+product decision. Until both exist, the governor's fallback path can reserve against a cheaper
+price while the call still runs on the configured model.

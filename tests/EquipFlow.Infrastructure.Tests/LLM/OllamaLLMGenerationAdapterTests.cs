@@ -32,6 +32,53 @@ public sealed class OllamaLLMGenerationAdapterTests
         Assert.Equal(512, payload.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32());
     }
 
+    [Fact]
+    public async Task CompleteAsync_UsesTheModelTheRequestNamesOverTheConfiguredOne()
+    {
+        var handler = new CapturingHttpMessageHandler();
+        using var httpClient = new HttpClient(handler);
+        var adapter = new OllamaLLMGenerationAdapter(
+            Options.Create(new OllamaOptions { Model = "configured-model" }),
+            httpClient,
+            NullLogger<OllamaLLMGenerationAdapter>.Instance);
+        var request = new LLMRequest(
+            [new ChatMessage(ChatRole.User, "Question", null, null)],
+            Tools: null,
+            Temperature: 0.2,
+            MaxTokens: 256,
+            ReservationId: Guid.NewGuid().ToString(),
+            Model: "requested-model");
+
+        var result = await adapter.CompleteAsync(request, CancellationToken.None);
+
+        using var payload = JsonDocument.Parse(handler.RequestBody!);
+        Assert.Equal("requested-model", payload.RootElement.GetProperty("model").GetString());
+        Assert.Equal("requested-model", result.ModelIdentifier);
+    }
+
+    [Fact]
+    public async Task CompleteAsync_FallsBackToTheConfiguredModelWhenTheRequestNamesNone()
+    {
+        var handler = new CapturingHttpMessageHandler();
+        using var httpClient = new HttpClient(handler);
+        var adapter = new OllamaLLMGenerationAdapter(
+            Options.Create(new OllamaOptions { Model = "configured-model" }),
+            httpClient,
+            NullLogger<OllamaLLMGenerationAdapter>.Instance);
+        var request = new LLMRequest(
+            [new ChatMessage(ChatRole.User, "Question", null, null)],
+            Tools: null,
+            Temperature: 0.2,
+            MaxTokens: 256,
+            ReservationId: Guid.NewGuid().ToString());
+
+        var result = await adapter.CompleteAsync(request, CancellationToken.None);
+
+        using var payload = JsonDocument.Parse(handler.RequestBody!);
+        Assert.Equal("configured-model", payload.RootElement.GetProperty("model").GetString());
+        Assert.Equal("configured-model", result.ModelIdentifier);
+    }
+
     private sealed class CapturingHttpMessageHandler : HttpMessageHandler
     {
         public string? RequestBody { get; private set; }
