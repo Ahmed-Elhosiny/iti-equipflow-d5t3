@@ -49,6 +49,24 @@ public sealed class LlmProviderFallbackTests
         factory.Stub.CallsTo(Fallback).Should().Be(1);
     }
 
+    [Fact]
+    public async Task CompleteAsync_ForwardsTheModelTheRequestNamesToTheProvider()
+    {
+        using var factory = new FallbackFactory(HttpStatusCode.OK);
+        using var scope = factory.Services.CreateScope();
+        var provider = scope.ServiceProvider.GetRequiredService<ILLMProvider>();
+
+        await provider.CompleteAsync(new CompletionRequest(
+            "Diagnose P-101.",
+            Model: "gpt-4o-mini",
+            ReservationId: "res-1"));
+
+        // The request's model has to survive ConfiguredLlmProvider.BuildRequest, which is the hop
+        // where it used to be dropped: without it the adapter always called the configured model.
+        factory.Stub.RequestsTo(Primary).Should().ContainSingle()
+            .Which.Model.Should().Be("gpt-4o-mini");
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.BadRequest)]
     [InlineData(HttpStatusCode.Unauthorized)]
@@ -100,6 +118,21 @@ public sealed class LlmProviderFallbackTests
     private sealed class StubProviderFactory(HttpStatusCode primaryStatus) : ILLMProviderFactory
     {
         private readonly Dictionary<string, int> _calls = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<LLMRequest>> _requests = new(StringComparer.Ordinal);
+
+        public IReadOnlyList<LLMRequest> RequestsTo(string providerName) =>
+            _requests.TryGetValue(providerName, out var list) ? list : [];
+
+        internal void Record(string providerName, LLMRequest request)
+        {
+            if (!_requests.TryGetValue(providerName, out var list))
+            {
+                list = [];
+                _requests[providerName] = list;
+            }
+
+            list.Add(request);
+        }
 
         public int CallsTo(string providerName) =>
             _calls.TryGetValue(providerName, out var count) ? count : 0;
@@ -113,8 +146,9 @@ public sealed class LlmProviderFallbackTests
             public Task<LLMResult> CompleteAsync(LLMRequest request, CancellationToken cancellationToken)
             {
                 owner._calls[providerName] = owner.CallsTo(providerName) + 1;
+                owner.Record(providerName, request);
 
-                if (providerName == Primary)
+                if (providerName == Primary && primaryStatus != HttpStatusCode.OK)
                 {
                     throw new ProviderStatusException((int)primaryStatus);
                 }
