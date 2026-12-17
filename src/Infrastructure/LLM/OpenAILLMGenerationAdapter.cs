@@ -45,7 +45,7 @@ public sealed class OpenAILLMGenerationAdapter : ILLMGenerationPort
             clientOptions.Endpoint = new Uri(options.Value.Endpoint);
         }
 
-        // FIX: Increase network timeout to 5 minutes to prevent TaskCanceledException 
+        // FIX: Increase network timeout to 5 minutes to prevent TaskCanceledException
         // when LLM inference + retries exceed the default 100s HttpClient limit.
         clientOptions.NetworkTimeout = TimeSpan.FromSeconds(300);
         clientOptions.RetryPolicy = new ClientRetryPolicy(0);
@@ -66,6 +66,8 @@ public sealed class OpenAILLMGenerationAdapter : ILLMGenerationPort
         {
             throw new InvalidOperationException("ADR-004 Violation: LLM generation requires a valid Budget ReservationId.");
         }
+
+        var model = ResolveModel(request);
 
 
         try
@@ -95,7 +97,7 @@ public sealed class OpenAILLMGenerationAdapter : ILLMGenerationPort
             }
 
             var completion = await _client
-                .GetChatClient(_options.Value.Model)
+                .GetChatClient(model)
                 .CompleteChatAsync(messages, completionOptions, cancellationToken);
 
             var response = completion.Value;
@@ -111,12 +113,12 @@ public sealed class OpenAILLMGenerationAdapter : ILLMGenerationPort
 
                         var promptTokens = response.Usage?.InputTokenCount ?? 0;
             var completionTokens = response.Usage?.OutputTokenCount ?? 0;
-            
+
             // Calculate genuine cost using the injected ModelPricing dictionary
             var pricing = _options.Value.ModelPricing.GetValueOrDefault(
-                _options.Value.Model, 
+                model,
                 (_options.Value.PromptTokenPricePer1K, _options.Value.CompletionTokenPricePer1K));
-                
+
             var costUsd = (promptTokens / 1000m * pricing.Item1) + (completionTokens / 1000m * pricing.Item2);
 
             return new LLMResult(
@@ -129,7 +131,7 @@ public sealed class OpenAILLMGenerationAdapter : ILLMGenerationPort
                     ? null
                     : TokenUsage.FromActual(promptTokens, completionTokens),
                 "OpenAI",
-                _options.Value.Model,
+                model,
                 costUsd);
         }
         catch (OperationCanceledException)
@@ -143,6 +145,14 @@ public sealed class OpenAILLMGenerationAdapter : ILLMGenerationPort
         }
     }
 
+    /// <summary>
+    /// The model this call runs on: the one the request names, or the configured one when it names
+    /// none. Before this, the configured model was used no matter what the caller asked for, so a
+    /// routing decision could never change which model answered.
+    /// </summary>
+    private string ResolveModel(LLMRequest request) =>
+        string.IsNullOrWhiteSpace(request.Model) ? _options.Value.Model : request.Model;
+
     /// <inheritdoc />
     public async IAsyncEnumerable<LLMStreamChunk> StreamAsync(
         LLMRequest request,
@@ -153,6 +163,8 @@ public sealed class OpenAILLMGenerationAdapter : ILLMGenerationPort
         {
             throw new InvalidOperationException("ADR-004 Violation: LLM generation requires a valid Budget ReservationId.");
         }
+
+        var model = ResolveModel(request);
 
         IAsyncEnumerator<StreamingChatCompletionUpdate> updates;
         try
@@ -170,7 +182,7 @@ public sealed class OpenAILLMGenerationAdapter : ILLMGenerationPort
             }
 
             updates = _client
-                .GetChatClient(_options.Value.Model)
+                .GetChatClient(model)
                 .CompleteChatStreamingAsync(messages, completionOptions, cancellationToken)
                 .GetAsyncEnumerator(cancellationToken);
         }
