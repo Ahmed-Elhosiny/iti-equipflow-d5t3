@@ -622,6 +622,7 @@ file sealed class ConfiguredLlmProvider(
                 tool.ParametersJsonSchema)).ToArray(),
             request.Temperature,
             request.MaxTokens,
-            request.ReservationId);
+            request.ReservationId,
+            request.Model);
     }
 }
