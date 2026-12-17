@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using EquipFlow.Application.Agentic.Abstractions;
 using EquipFlow.Application.Agentic.Contracts;
 using EquipFlow.Application.Agentic.Events;
@@ -30,6 +32,17 @@ public sealed class WorkOrderGeneratorAgent(
     ];
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    /// <summary>The argument names the DraftWorkOrder tool schema declares.</summary>
+    private static readonly string[] DraftWorkOrderArguments =
+    [
+        "equipmentId",
+        "title",
+        "description",
+        "estimatedCost",
+        "requiredParts",
+        "safetyPrerequisites"
+    ];
 
     private const string SystemPrompt = """
         You are an Industrial Maintenance Work Order Drafter.
@@ -110,7 +123,15 @@ public sealed class WorkOrderGeneratorAgent(
                     return Failure<WorkOrderOutput>($"Tool '{toolCall.Name}' is not allowed for agent '{Name}'.");
                 }
 
-                var dispatchResult = await DispatchAsync(toolCall, context, cancellationToken);
+                // The schema requires equipmentId and safetyPrerequisites, and the model has neither:
+                // the equipment is the one the workflow is running for, and the safety list is the
+                // plan's. Filling them here is the same rule as the step citations: never ask a model
+                // for a value it cannot know.
+                var dispatchCall = string.Equals(toolCall.Name, "DraftWorkOrder", StringComparison.OrdinalIgnoreCase)
+                    ? toolCall with { ArgumentsJson = CompleteDraftWorkOrderArguments(toolCall.ArgumentsJson, input) }
+                    : toolCall;
+
+                var dispatchResult = await DispatchAsync(dispatchCall, context, cancellationToken);
                 if (!dispatchResult.Succeeded)
                 {
                     return Failure<WorkOrderOutput>(dispatchResult.ErrorMessage ?? $"Tool '{toolCall.Name}' failed.");
@@ -126,7 +147,7 @@ public sealed class WorkOrderGeneratorAgent(
                 }
                 else if (string.Equals(toolCall.Name, "DraftWorkOrder", StringComparison.OrdinalIgnoreCase))
                 {
-                    draftCall = toolCall;
+                    draftCall = dispatchCall;
                     draftedWorkOrderId = ReadWorkOrderId(dispatchResult.ResultJson);
                 }
 
@@ -208,6 +229,88 @@ public sealed class WorkOrderGeneratorAgent(
             },
             []);
     }
+
+    /// <summary>
+    /// Completes the DraftWorkOrder arguments the model cannot know, and matches their names to the
+    /// tool schema.
+    /// </summary>
+    /// <remarks>
+    /// The prompt documents the work order as Title, Description, RequiredParts, Priority and
+    /// EstimatedCost, while the tool schema asks for equipmentId, title, description, estimatedCost,
+    /// requiredParts and safetyPrerequisites. A model that follows the prompt therefore sends names
+    /// the schema does not recognise and omits two properties it was never told about, and the call
+    /// is blocked before the executor sees it. The equipment id and the safety prerequisites are
+    /// held by this agent, so they are filled here; the property names are matched
+    /// case-insensitively because the two contracts disagree about their casing.
+    /// </remarks>
+    private static string CompleteDraftWorkOrderArguments(string argumentsJson, WorkOrderInput input)
+    {
+        if (string.IsNullOrWhiteSpace(argumentsJson))
+        {
+            return argumentsJson;
+        }
+
+        JsonNode? parsed;
+        try
+        {
+            parsed = JsonNode.Parse(argumentsJson);
+        }
+        catch (JsonException)
+        {
+            return argumentsJson;
+        }
+
+        if (parsed is not JsonObject received)
+        {
+            return argumentsJson;
+        }
+
+        var arguments = new JsonObject();
+        foreach (var property in received)
+        {
+            var canonicalName = DraftWorkOrderArguments.FirstOrDefault(
+                name => string.Equals(name, property.Key, StringComparison.OrdinalIgnoreCase));
+            if (canonicalName is not null)
+            {
+                arguments[canonicalName] = property.Value?.DeepClone();
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.EquipmentId)
+            && !string.Equals(input.EquipmentId, "unknown", StringComparison.OrdinalIgnoreCase))
+        {
+            arguments["equipmentId"] = input.EquipmentId;
+        }
+
+        var prerequisites = (input.DiagnosticPlan?.SafetyPrerequisites ?? [])
+            .Select(prerequisite => prerequisite.Description)
+            .Where(description => !string.IsNullOrWhiteSpace(description))
+            .ToList();
+
+        if (prerequisites.Count > 0 && !HasItems(arguments["safetyPrerequisites"]))
+        {
+            var array = new JsonArray();
+            foreach (var prerequisite in prerequisites)
+            {
+                array.Add(prerequisite);
+            }
+
+            arguments["safetyPrerequisites"] = array;
+        }
+
+        // A model that writes the cost as a string is describing a number, and the schema asks for a
+        // number. Anything else is left for the validator to report.
+        if (arguments["estimatedCost"] is JsonValue cost
+            && cost.TryGetValue<string>(out var costText)
+            && decimal.TryParse(costText, NumberStyles.Number, CultureInfo.InvariantCulture, out var costValue))
+        {
+            arguments["estimatedCost"] = costValue;
+        }
+
+        return arguments.ToJsonString();
+    }
+
+    private static bool HasItems(JsonNode? node) => node is JsonArray array && array.Count > 0;
 
     private async Task<ToolDispatchResult> DispatchAsync(
         ToolCall toolCall,
