@@ -1,5 +1,6 @@
 using EquipFlow.Application.Search.Models;
 using EquipFlow.Application.Search.Ports;
+using EquipFlow.Application.Search.Services;
 using EquipFlow.Domain.Entities;
 using EquipFlow.Domain.Enums;
 using EquipFlow.Domain.Search;
@@ -26,17 +27,9 @@ public sealed class PgVectorSearchAdapter : IVectorSearchPort
     {
         ArgumentNullException.ThrowIfNull(query);
 
-        DocumentType? documentType = null;
-        if (query.Filters.DocumentType is not null)
-        {
-            if (!Enum.TryParse<DocumentType>(
-                query.Filters.DocumentType,
-                ignoreCase: true,
-                out var parsedDocumentType))
-            {
-                documentType = parsedDocumentType;
-            }
-        }
+        // Was inverted: a valid type was discarded and an invalid one filtered to the first enum
+        // member, so every caller that passed a document type got no type filter at all.
+        var documentType = DocumentTypeFilter.Resolve(query.Filters.DocumentType);
 
         var queryVector = new Vector(queryEmbedding.ToArray());
         var candidates = _dbContext.DocumentChunks
