@@ -81,8 +81,10 @@ services:
       Llm__Ollama__BaseUrl: http://ollama:11434
       Llm__Ollama__Model: qwen2.5:7b-instruct
       Llm__Ollama__EmbeddingModel: mxbai-embed-large
-      # Leave the OpenAI key empty for a zero-config run. The API detects that and keeps
-      # the chain on Ollama -> Mock instead of failing on a missing key.
+      # The key stays empty: the primary provider here is Ollama, which is what the container
+      # runs on, so no hosted key is needed and nothing is substituted at startup. The Mock
+      # fallback above only answers when Llm__Mock__Enabled is true, which it is not: with
+      # Ollama down, requests fail rather than being answered with canned text.
       Llm__OpenAI__ApiKey: ""
       # CORS: the Angular dev server, plus your deployed origin once you have one.
       Cors__AllowedOrigins__0: http://localhost:4200
