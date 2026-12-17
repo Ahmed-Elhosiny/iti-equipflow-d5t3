@@ -49,6 +49,8 @@ public sealed class OllamaLLMGenerationAdapter : ILLMGenerationPort
         {
             throw new InvalidOperationException("ADR-004 Violation: LLM generation requires a valid Budget ReservationId.");
         }
+
+        var model = ResolveModel(request);
         var messages = request.Messages.Select(message => new
         {
             role = message.Role.ToString().ToLowerInvariant(),
@@ -57,7 +59,7 @@ public sealed class OllamaLLMGenerationAdapter : ILLMGenerationPort
 
         var payload = new Dictionary<string, object?>
         {
-            ["model"] = _options.Value.Model,
+            ["model"] = model,
             ["messages"] = messages,
             ["stream"] = false
         };
@@ -120,7 +122,7 @@ public sealed class OllamaLLMGenerationAdapter : ILLMGenerationPort
                 result.EvalCount,
                 TokenUsage.FromActual(result.PromptEvalCount, result.EvalCount),
                 "Ollama",
-                _options.Value.Model,
+                model,
                 0m); // Ollama is self-hosted, so direct API cost is 0
         }
         catch (OperationCanceledException)
@@ -144,9 +146,11 @@ public sealed class OllamaLLMGenerationAdapter : ILLMGenerationPort
         {
             throw new InvalidOperationException("ADR-004 Violation: LLM generation requires a valid Budget ReservationId.");
         }
+
+        var model = ResolveModel(request);
         var payload = new Dictionary<string, object?>
         {
-            ["model"] = _options.Value.Model,
+            ["model"] = model,
             ["messages"] = request.Messages.Select(message => new
             {
                 role = message.Role.ToString().ToLowerInvariant(),
@@ -261,6 +265,14 @@ public sealed class OllamaLLMGenerationAdapter : ILLMGenerationPort
             }
         }
     }
+
+    /// <summary>
+    /// The model this call runs on: the one the request names, or the configured one when it names
+    /// none. Before this, the configured model was used no matter what the caller asked for, so a
+    /// routing decision could never change which model answered.
+    /// </summary>
+    private string ResolveModel(LLMRequest request) =>
+        string.IsNullOrWhiteSpace(request.Model) ? _options.Value.Model : request.Model;
 
     private static string BuildChatEndpoint(string baseUrl) =>
         $"{baseUrl.TrimEnd('/')}/api/chat";
