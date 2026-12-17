@@ -47,14 +47,33 @@ The system implements a provider-agnostic LLM abstraction (`ILLMGenerationPort`)
 
 ### Provider Selection & Fallback
 
-Providers are registered as **.NET Keyed Services** and resolved dynamically via `ILLMProviderFactory`. The Cost Governor uses this factory for budget-aware routing:
+Providers are registered as **.NET Keyed Services** and resolved dynamically via `ILLMProviderFactory`. The chain a request is tried against is exactly what configuration names: `Llm:DefaultProvider`, then `Llm:FallbackProvider` if one is set. Budget-aware routing on top of that chain (pre-flight estimation, cheaper tiers) is **not implemented**; the model router returns price tiers, not model ids, and nothing requests a specific model yet.
 
-1. **Pre-flight estimation** → check user budget using configured model pricing
-2. **Under budget** → route to primary provider (OpenAI)
-3. **Over budget / failure** → fallback cascade:
-   - Try cheaper/local provider (Ollama)
-   - Try cached semantic match
-   - Structured refusal with escalation options
+A provider that is configured but cannot run stops the API at startup with a message naming the setting to fix. It is never silently replaced by another provider.
+
+### Choosing an LLM provider
+
+Pick one of these two paths before the first run. Anything else stops at startup on purpose.
+
+**Path A - a hosted model.** Set a real OpenAI key. User secrets keep it out of the repository:
+
+```bash
+dotnet user-secrets set "Llm:OpenAI:ApiKey" "<your key>" --project src/WebApi
+dotnet user-secrets set "Llm:DefaultProvider" "OpenAI" --project src/WebApi
+```
+
+User secrets are loaded in the Development environment only. Everywhere else, set the same two values as environment variables: `Llm__OpenAI__ApiKey` and `Llm__DefaultProvider`.
+
+**Path B - no key at all.** Run on the deterministic mock:
+
+```bash
+dotnet user-secrets set "Llm:Mock:Enabled" "true" --project src/WebApi
+dotnet user-secrets set "Llm:DefaultProvider" "Mock" --project src/WebApi
+```
+
+The mock returns fixed, canned completions. It is for checking that the wiring works end to end, not for judging answer quality. Embeddings are always served by Ollama, whatever the chat provider is, so Ollama must be running with `mxbai-embed-large` pulled even on this path.
+
+The Docker stack in `docker-compose.yml` needs neither choice: it runs chat on the containerised Ollama and pulls `qwen2.5:7b-instruct` and `mxbai-embed-large` on first start, so it needs no key. The Docker containers do not read `.env`; their settings live in `docker-compose.yml`.
 
 ---
 
@@ -84,14 +103,12 @@ EquipFlow is fully containerized. You can run the entire stack (API, PostgreSQL 
 
 ### Prerequisites
 - Docker & Docker Compose
-- (Optional) Ollama running locally if you want to use the free local LLM tier instead of OpenAI.
+- (Optional) Ollama running locally if you want to use the free local chat model instead of OpenAI. Embeddings always use Ollama, and the Docker stack starts its own.
 
 ### 1. Environment Setup
-Copy the example environment file and configure your keys:
-```bash
-cp .env.example .env
-```
-*Edit `.env` to add your `OpenAI__ApiKey` if you wish to use the hosted API. If left blank, the system will route to Ollama or the Mock provider based on the Cost Governor cascade.*
+Nothing to configure for the Docker stack: it runs chat on the containerised Ollama and pulls the models it needs. To use a hosted model instead, set `Llm__OpenAI__ApiKey` and `Llm__DefaultProvider: OpenAI` in the `api` service's environment in `docker-compose.yml`. The stack does not read `.env`; `.env.example` documents the variables for running the API outside Docker.
+
+Running the API directly (`dotnet run --project src/WebApi`) is the case where you must choose a provider first: see [Choosing an LLM provider](#choosing-an-llm-provider).
 
 ### 2. Start the Stack & Seed Data
 This command starts the database, applies EF Core migrations, populates 12 equipment instances, 4 user budgets, and the document corpus.
