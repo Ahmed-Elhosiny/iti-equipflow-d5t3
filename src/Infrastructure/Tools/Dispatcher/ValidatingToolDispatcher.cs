@@ -16,6 +16,12 @@ public sealed class ValidatingToolDispatcher : IToolDispatcher
     private readonly IToolDispatcher _innerDispatcher;
     private readonly ILogger<ValidatingToolDispatcher> _logger;
 
+    /// <summary>How many schema failures a single log line reports.</summary>
+    private const int MaxReportedFailures = 5;
+
+    /// <summary>How much of the received arguments a log line echoes back.</summary>
+    private const int MaxEchoedArgumentLength = 400;
+
     static ValidatingToolDispatcher()
     {
         ToolSchemasMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -70,13 +76,20 @@ public sealed class ValidatingToolDispatcher : IToolDispatcher
                 if (!evaluation.IsValid)
                 {
                     const string errorCode = "INVALID_TOOL_ARGUMENTS";
-                    var errorMessage = $"Arguments for tool '{request.ToolName}' failed JSON schema validation.";
+
+                    // The failing path and the arguments that failed it are the two things that make
+                    // this diagnosable. A bare "failed schema validation" costs a run and a guess.
+                    var failures = DescribeFailures(evaluation);
+                    var received = Truncate(request.ArgumentsJson);
+                    var errorMessage =
+                        $"Arguments for tool '{request.ToolName}' failed JSON schema validation: {failures}. Received: {received}";
 
                     _logger.LogWarning(
-                        "Tool invocation blocked by validation. ToolName: {ToolName}, ErrorCode: {ErrorCode}, ErrorMessage: {ErrorMessage}",
+                        "Tool invocation blocked by validation. ToolName: {ToolName}, ErrorCode: {ErrorCode}, Failures: {Failures}, ReceivedArguments: {ReceivedArguments}",
                         request.ToolName,
                         errorCode,
-                        errorMessage);
+                        failures,
+                        received);
 
                     return new ToolDispatchResult(
                         request.ToolName,
@@ -110,4 +123,64 @@ public sealed class ValidatingToolDispatcher : IToolDispatcher
 
         return await _innerDispatcher.DispatchAsync(request, cancellationToken);
     }
+    /// <summary>
+    /// Flattens the validator's report into "path: reason" lines, so the log names the property that
+    /// failed instead of only that something did.
+    /// </summary>
+    private static string DescribeFailures(EvaluationResults evaluation)
+    {
+        var failures = new List<string>();
+        CollectFailures(evaluation, failures);
+
+        if (failures.Count == 0)
+        {
+            return "the validator reported no detail";
+        }
+
+        var shown = failures.Take(MaxReportedFailures).ToList();
+        var text = string.Join("; ", shown);
+        return failures.Count > shown.Count
+            ? $"{text}; and {failures.Count - shown.Count} more"
+            : text;
+    }
+
+    private static void CollectFailures(EvaluationResults evaluation, List<string> failures)
+    {
+        if (evaluation.Errors is { Count: > 0 })
+        {
+            var location = evaluation.InstanceLocation.ToString();
+            var path = string.IsNullOrEmpty(location) ? "#" : location;
+            foreach (var error in evaluation.Errors)
+            {
+                // The key is the keyword that failed ("required", "type", "enum"), which is the part
+                // that says what kind of mistake it was; the value is the human-readable reason.
+                failures.Add(string.IsNullOrEmpty(error.Key) || error.Key == "/"
+                    ? $"{path}: {error.Value}"
+                    : $"{path} ({error.Key.TrimStart('/')}): {error.Value}");
+            }
+        }
+
+        if (evaluation.Details is not { Count: > 0 })
+        {
+            return;
+        }
+
+        foreach (var detail in evaluation.Details)
+        {
+            CollectFailures(detail, failures);
+        }
+    }
+
+    private static string Truncate(string? arguments)
+    {
+        if (string.IsNullOrWhiteSpace(arguments))
+        {
+            return "(empty)";
+        }
+
+        return arguments.Length <= MaxEchoedArgumentLength
+            ? arguments
+            : arguments[..MaxEchoedArgumentLength] + "...";
+    }
+
 }
