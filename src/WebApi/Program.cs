@@ -18,6 +18,7 @@ using EquipFlow.Infrastructure.Persistence.Repositories;
 using EquipFlow.Infrastructure.Search;
 using EquipFlow.Infrastructure.Text;
 using EquipFlow.WebApi.Middleware;
+using EquipFlow.WebApi.Configuration;
 using EquipFlow.WebApi.Options;
 using EquipFlow.WebApi.Health;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -217,47 +218,14 @@ builder.Services.AddSingleton<ITokenEstimator, HeuristicTokenEstimator>();
 builder.Services.AddLLMProviders(builder.Configuration);
 
 // >>> LLM PROVIDER SELECTION: one config shape, everything under "Llm:" <<<
-var primaryProvider = builder.Configuration["Llm:DefaultProvider"] ?? "Ollama";
-// No fallback unless one is configured. Defaulting to Mock meant a dead primary provider was
-// answered with canned fiction instead of failing.
-var fallbackProvider = builder.Configuration["Llm:FallbackProvider"] ?? string.Empty;
-
-// Zero-config guard: the OpenAI adapter throws in its constructor when no key is configured.
-// Without a real key we must never route to OpenAI, or the first AI request (and the health
-// check) fails instead of degrading to Ollama or Mock.
-var openAiApiKey = builder.Configuration["Llm:OpenAI:ApiKey"];
-var hasUsableOpenAiKey = !string.IsNullOrWhiteSpace(openAiApiKey)
-    && !openAiApiKey.Contains("REPLACE_ME", StringComparison.OrdinalIgnoreCase)
-    && !openAiApiKey.Contains("YOUR_", StringComparison.OrdinalIgnoreCase);
-
-if (!hasUsableOpenAiKey && string.Equals(primaryProvider, "OpenAI", StringComparison.OrdinalIgnoreCase))
-{
-    primaryProvider = "Ollama";
-}
-
-// The mock is the last resort in Development only. Outside Development it must stay unreachable,
-// which is also what the provider factory enforces when something asks for it by name.
-var mockProviderEnabled = bool.TryParse(builder.Configuration["Llm:Mock:Enabled"], out var mockEnabledValue)
-    && mockEnabledValue;
-
-if (!hasUsableOpenAiKey && string.Equals(fallbackProvider, "OpenAI", StringComparison.OrdinalIgnoreCase))
-{
-    fallbackProvider = mockProviderEnabled ? "Mock" : string.Empty;
-}
-
-if (!string.IsNullOrWhiteSpace(fallbackProvider)
-    && string.Equals(fallbackProvider, primaryProvider, StringComparison.OrdinalIgnoreCase))
-{
-    fallbackProvider = string.Equals(primaryProvider, "Mock", StringComparison.OrdinalIgnoreCase)
-        ? "Ollama"
-        : (mockProviderEnabled ? "Mock" : string.Empty);
-}
-
-var providerChain = new List<string> { primaryProvider };
-if (!string.IsNullOrWhiteSpace(fallbackProvider))
-{
-    providerChain.Add(fallbackProvider);
-}
+// A provider that is configured but cannot run stops the app here. Quietly substituting another
+// provider is what made a placeholder OpenAI key look healthy: it answered from a dead Ollama while
+// the startup line still printed a chain.
+var llmSelection = LlmProviderSelection.Resolve(builder.Configuration);
+var primaryProvider = llmSelection.Primary;
+var fallbackProvider = llmSelection.Fallback;
+var hasUsableOpenAiKey = llmSelection.HasUsableOpenAiKey;
+var providerChain = llmSelection.Chain.ToList();
 // >>> END LLM PROVIDER SELECTION <<<
 
 builder.Services.AddScoped<ILLMProvider>(serviceProvider =>
