@@ -154,8 +154,8 @@ EquipFlow is considered successful when it demonstrably:
 
 | Criterion | Target | Measurement Method |
 |-----------|--------|---------------------|
-| **Retrieval quality** | ≥ 90% hit-rate on normal queries | Golden set evaluation (actual: 100%) |
-| **Refusal correctness** | ≥ 95% on adversarial/injection | Golden set evaluation (actual: 100%) |
+| **Retrieval quality** | ≥ 90% hit-rate on normal queries | Golden set evaluation, 16 Dec 2026 run: 34/34 (100%) |
+| **Refusal correctness** | ≥ 95% on adversarial/injection | Golden set evaluation, 16 Dec 2026 run: 6/8 (75%). Target not met; the two failures are named in `docs/EVALUATION.md` section 5 |
 | **Cost governance** | Zero budget overruns in tests | CostGovernorEvalTests (concurrent + exhaustion) |
 | **Safety enforcement** | Zero bypass of prerequisites or approval | Domain unit tests (100% pass) |
 | **Observability** | Every API response carries Correlation ID | Integration tests |
