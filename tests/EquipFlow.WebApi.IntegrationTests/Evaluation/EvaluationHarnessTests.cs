@@ -215,14 +215,4 @@ internal sealed class DeterministicEvaluationKeywordSearchPort : IKeywordSearchP
         return Task.FromResult(results);
     }
 
-    /// <summary>
-    /// The named-document pass. The evaluation corpus is one document and no evaluation question
-    /// names a code, so this returns nothing and ranking is decided by the ports above.
-    /// </summary>
-    public Task<IReadOnlyList<RetrievedChunk>> SearchWithinDocumentsAsync(
-        IReadOnlyList<string> terms,
-        IReadOnlyCollection<Guid> documentIds,
-        int take,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<RetrievedChunk>>([]);
 }

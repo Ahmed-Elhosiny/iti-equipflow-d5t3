@@ -65,6 +65,7 @@ public sealed class SearchDocumentsQueryHandlerTests
             embeddingPort,
             vectorSearchPort,
             keywordSearchPort,
+            NoSections(),
             new ReciprocalRankFusionService(),
             testOptions,
             KnownTags(),
@@ -188,6 +189,7 @@ public sealed class SearchDocumentsQueryHandlerTests
                 embeddingPort,
                 vectorSearchPort,
                 keywordSearchPort,
+                NoSections(),
                 new ReciprocalRankFusionService(),
                 testOptions,
                 KnownTags(),
@@ -218,6 +220,7 @@ public sealed class SearchDocumentsQueryHandlerTests
             embeddingPort,
             vectorSearchPort,
             keywordSearchPort,
+            NoSections(),
             new ReciprocalRankFusionService(),
             Microsoft.Extensions.Options.Options.Create(new AgenticOptions { MinRelevanceScore = 0.0 }),
             new CorpusScopeGate(tagLookup),
@@ -286,6 +289,7 @@ public sealed class SearchDocumentsQueryHandlerTests
             embeddingPort,
             vectorSearchPort,
             keywordSearchPort,
+            NoSections(),
             new ReciprocalRankFusionService(),
             Microsoft.Extensions.Options.Options.Create(new AgenticOptions { MinRelevanceScore = 0.40 }),
             KnownTags(),
@@ -363,16 +367,13 @@ public sealed class SearchDocumentsQueryHandlerTests
             ]));
         keywordSearchPort.SearchAsync(Arg.Any<SearchQuery>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IReadOnlyList<RetrievedChunk>>(Array.Empty<RetrievedChunk>()));
-        keywordSearchPort.SearchWithinDocumentsAsync(
-                Arg.Any<IReadOnlyList<string>>(),
-                Arg.Any<IReadOnlyCollection<Guid>>(),
-                Arg.Any<int>(),
-                Arg.Any<CancellationToken>())
+        var sectionReader = Substitute.For<IDocumentSectionReader>();
+        sectionReader
+            .ListSectionsAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IReadOnlyList<RetrievedChunk>>(
             [
-                // A keyword rank, far below the relevance threshold: the passage is here because
-                // the reader named the document, not because of its score.
-                new(lotoChunkId, lotoDocumentId, "Six-step lockout sequence", 0.04,
+                // No score at all: the section is here because the reader named the document.
+                new(lotoChunkId, lotoDocumentId, "Six-step lockout sequence", 0,
                     Citation.Create(lotoDocumentId, "LOTO-001 Plant Lockout Tagout Procedure", 6, "5. The Six-Step LOTO Sequence"))
             ]));
 
@@ -384,6 +385,7 @@ public sealed class SearchDocumentsQueryHandlerTests
             embeddingPort,
             vectorSearchPort,
             keywordSearchPort,
+            sectionReader,
             new ReciprocalRankFusionService(),
             Microsoft.Extensions.Options.Options.Create(new AgenticOptions { MinRelevanceScore = 0.40 }),
             KnownTags(),
@@ -401,8 +403,7 @@ public sealed class SearchDocumentsQueryHandlerTests
         Assert.False(result.IsRefusal);
         Assert.Equal(lotoChunkId, result.Results[0].ChunkId);
         Assert.Contains(result.Results, item => item.ChunkId == otherChunkId);
-        await keywordSearchPort.Received(1).SearchWithinDocumentsAsync(
-            Arg.Is<IReadOnlyList<string>>(terms => terms.Contains("loto") && terms.Contains("ppe")),
+        await sectionReader.Received(1).ListSectionsAsync(
             Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.SequenceEqual(new[] { lotoDocumentId })),
             Arg.Any<int>(),
             Arg.Any<CancellationToken>());
@@ -433,11 +434,9 @@ public sealed class SearchDocumentsQueryHandlerTests
             ]));
         keywordSearchPort.SearchAsync(Arg.Any<SearchQuery>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IReadOnlyList<RetrievedChunk>>(Array.Empty<RetrievedChunk>()));
-        keywordSearchPort.SearchWithinDocumentsAsync(
-                Arg.Any<IReadOnlyList<string>>(),
-                Arg.Any<IReadOnlyCollection<Guid>>(),
-                Arg.Any<int>(),
-                Arg.Any<CancellationToken>())
+        var emptySectionReader = Substitute.For<IDocumentSectionReader>();
+        emptySectionReader
+            .ListSectionsAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IReadOnlyList<RetrievedChunk>>(Array.Empty<RetrievedChunk>()));
 
         var codeLookup = Substitute.For<ICorpusDocumentCodeLookup>();
@@ -448,6 +447,7 @@ public sealed class SearchDocumentsQueryHandlerTests
             embeddingPort,
             vectorSearchPort,
             keywordSearchPort,
+            emptySectionReader,
             new ReciprocalRankFusionService(),
             Microsoft.Extensions.Options.Options.Create(new AgenticOptions { MinRelevanceScore = 0.40 }),
             KnownTags(),
@@ -465,6 +465,15 @@ public sealed class SearchDocumentsQueryHandlerTests
         Assert.Equal(otherChunkId, result.Results[0].ChunkId);
     }
 
+    private static IDocumentSectionReader NoSections()
+    {
+        var reader = Substitute.For<IDocumentSectionReader>();
+        reader
+            .ListSectionsAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<RetrievedChunk>>(Array.Empty<RetrievedChunk>()));
+        return reader;
+    }
+
     private static DocumentTitleResolver NoTitleNamedDocuments()
     {
         var lookup = Substitute.For<ICorpusDocumentTitleLookup>();
@@ -472,6 +481,139 @@ public sealed class SearchDocumentsQueryHandlerTests
             .ListReadyAsync(Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<IReadOnlyList<CorpusDocumentTitle>>(Array.Empty<CorpusDocumentTitle>()));
         return new DocumentTitleResolver(lookup);
+    }
+
+    [Fact]
+    public async Task HandleAsync_LeadsWithTheNamedDocumentsSectionsInDocumentOrder()
+    {
+        // The sections share no word with the question and carry no score; they lead because the
+        // reader named the document, and they lead in the order the document is written.
+        var embeddingPort = Substitute.For<IEmbeddingPort>();
+        var vectorSearchPort = Substitute.For<IVectorSearchPort>();
+        var keywordSearchPort = Substitute.For<IKeywordSearchPort>();
+        var documentId = Guid.NewGuid();
+        var namedDocumentId = Guid.NewGuid();
+        var otherChunkId = Guid.NewGuid();
+        var firstSectionId = Guid.NewGuid();
+        var secondSectionId = Guid.NewGuid();
+
+        embeddingPort.GenerateEmbeddingsAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<ReadOnlyMemory<float>[]>([new ReadOnlyMemory<float>([0.1f])]));
+        vectorSearchPort.SearchAsync(
+                Arg.Any<SearchQuery>(),
+                Arg.Any<ReadOnlyMemory<float>>(),
+                Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<RetrievedChunk>>(
+            [
+                new(otherChunkId, documentId, "Another document", 0.5,
+                    Citation.Create(documentId, "P-101 Manual", 4, "Torque"))
+            ]));
+        keywordSearchPort.SearchAsync(Arg.Any<SearchQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<RetrievedChunk>>(Array.Empty<RetrievedChunk>()));
+
+        var sectionReader = Substitute.For<IDocumentSectionReader>();
+        sectionReader
+            .ListSectionsAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<RetrievedChunk>>(
+            [
+                new(firstSectionId, namedDocumentId, "Scope of the procedure.", 0,
+                    Citation.Create(namedDocumentId, "P-101 Mechanical Seal Replacement Procedure", 2, "1. Scope")),
+                new(secondSectionId, namedDocumentId, "Set the seal to the 32.0 mm dimension.", 0,
+                    Citation.Create(namedDocumentId, "P-101 Mechanical Seal Replacement Procedure", 4, "3. Seal Identification"))
+            ]));
+
+        var handler = CreateNamedDocumentHandler(
+            embeddingPort,
+            vectorSearchPort,
+            keywordSearchPort,
+            sectionReader,
+            namedDocumentId);
+
+        var result = await handler.Handle(
+            new SearchDocumentsQuery("How do I replace the mechanical seal on P-101?", TopK: 8),
+            CancellationToken.None);
+
+        Assert.False(result.IsRefusal);
+        Assert.Equal(3, result.Results.Count);
+        Assert.Equal(firstSectionId, result.Results[0].ChunkId);
+        Assert.Equal(secondSectionId, result.Results[1].ChunkId);
+        Assert.Equal(otherChunkId, result.Results[2].ChunkId);
+        await sectionReader.Received(1).ListSectionsAsync(
+            Arg.Any<IReadOnlyCollection<Guid>>(),
+            6,
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task HandleAsync_StopsAtTheSectionBudgetAndTheCharacterBudget()
+    {
+        var embeddingPort = Substitute.For<IEmbeddingPort>();
+        var vectorSearchPort = Substitute.For<IVectorSearchPort>();
+        var keywordSearchPort = Substitute.For<IKeywordSearchPort>();
+        var namedDocumentId = Guid.NewGuid();
+
+        embeddingPort.GenerateEmbeddingsAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<ReadOnlyMemory<float>[]>([new ReadOnlyMemory<float>([0.1f])]));
+        vectorSearchPort.SearchAsync(
+                Arg.Any<SearchQuery>(),
+                Arg.Any<ReadOnlyMemory<float>>(),
+                Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<RetrievedChunk>>(Array.Empty<RetrievedChunk>()));
+        keywordSearchPort.SearchAsync(Arg.Any<SearchQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<RetrievedChunk>>(Array.Empty<RetrievedChunk>()));
+
+        // Six sections, the last of them far past the character budget on its own.
+        var sections = Enumerable.Range(1, 6)
+            .Select(index => new RetrievedChunk(
+                Guid.NewGuid(),
+                namedDocumentId,
+                index == 6 ? new string('x', 12000) : $"Section {index} text.",
+                0,
+                Citation.Create(namedDocumentId, "Long Procedure", index, $"{index}. Section")))
+            .ToList();
+
+        var sectionReader = Substitute.For<IDocumentSectionReader>();
+        sectionReader
+            .ListSectionsAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<RetrievedChunk>>(sections));
+
+        var handler = CreateNamedDocumentHandler(
+            embeddingPort,
+            vectorSearchPort,
+            keywordSearchPort,
+            sectionReader,
+            namedDocumentId);
+
+        var result = await handler.Handle(
+            new SearchDocumentsQuery("what does LOTO-001 say, at length", TopK: 8),
+            CancellationToken.None);
+
+        Assert.Equal(5, result.Results.Count);
+        Assert.DoesNotContain(result.Results, item => item.Content.Length > 12000);
+    }
+
+    private static SearchDocumentsQueryHandler CreateNamedDocumentHandler(
+        IEmbeddingPort embeddingPort,
+        IVectorSearchPort vectorSearchPort,
+        IKeywordSearchPort keywordSearchPort,
+        IDocumentSectionReader sectionReader,
+        Guid namedDocumentId)
+    {
+        var codeLookup = Substitute.For<ICorpusDocumentCodeLookup>();
+        codeLookup.FindByCodeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<Guid>>([namedDocumentId]));
+
+        return new SearchDocumentsQueryHandler(
+            embeddingPort,
+            vectorSearchPort,
+            keywordSearchPort,
+            sectionReader,
+            new ReciprocalRankFusionService(),
+            Microsoft.Extensions.Options.Options.Create(new AgenticOptions { MinRelevanceScore = 0.40 }),
+            KnownTags(),
+            KnownVocabulary(),
+            new DocumentCodeResolver(codeLookup),
+            NoTitleNamedDocuments());
     }
 
     private static RetrievedChunk CreateChunk() => new(
