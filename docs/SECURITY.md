@@ -95,7 +95,8 @@ These rules are enforced by the Domain Aggregate (`WorkOrder.cs`) and verified b
 
 ## 6. Secrets Management & Supply Chain
 
-- **Zero Secrets in Git:** No API keys, passwords, or certificates are committed to the repository.
+- **No provider keys or certificates in git.** No hosted provider key, TLS certificate or private key is committed, and `Llm:OpenAI:ApiKey` is empty in every checked-in configuration.
+- **The local stack commits a known signing key and database password, on purpose.** `docker-compose.yml` sets `Jwt__Key` to `local-dev-only-signing-key-change-me-48-chars-minimum` (lines 96 and 130) and `POSTGRES_PASSWORD` to `equipflow_password` (line 19, repeated in the connection strings at lines 77 and 125). Anyone who can read this repository can mint a token that stack accepts and can open its database on port 5432 with that password. The file is a local demonstration and runs with `ASPNETCORE_ENVIRONMENT: Development` (lines 75 and 123), so the production guard in `Program.cs:37-48` never applies to it; that guard also only rejects a different placeholder, `CHANGE_ME_TO_A_LONG_RANDOM_STRING_AT_LEAST_32_CHARS`, so running this file with `ASPNETCORE_ENVIRONMENT=Production` would start with the committed key instead of refusing. A deployment must supply its own `Jwt__Key` and database password through the environment or a secret store, and must not reuse these values.
 - **Secret Scanning:** The ITI submission requires a full history secret scan to ensure no leaked keys exist in previous commits.
 - **Dependency Management:** .NET 10 LTS is used for long-term support. NuGet packages are pinned to specific versions in the `.csproj` files to prevent supply chain attacks.
 
