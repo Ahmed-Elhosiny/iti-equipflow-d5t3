@@ -94,7 +94,7 @@ EquipFlow addresses all three by combining grounded retrieval (so answers are tr
 - **CG-001:** Per-user monthly token budget stored in PostgreSQL ✅
 - **CG-002:** Pre-flight token estimation with 1.2× safety margin ✅
 - **CG-003:** Pessimistic reservation (`SELECT … FOR UPDATE`) ✅
-- **CG-004:** Budget-aware routing cascade (OpenAI → Ollama → Cache → Refusal) ✅
+- **CG-004:** Budget-aware routing cascade: when the remaining budget cannot cover the estimate, the governor asks the model router for a cheaper tier, then tries the semantic cache, then returns a structured refusal. Which providers sit in the chain is an architecture decision and is not fixed by this requirement. ✅
 - **CG-005:** Hard cut-off when budget exhausted (no bypass) ✅
 - **CG-006:** Post-execution reconciliation of actual vs estimated tokens ✅
 - **CG-007:** Spend view API with object-level authorization ✅
