@@ -90,10 +90,11 @@ Latency, from the same run:
 
 | Stage | Mean | p50 | p95 |
 | --- | --- | --- | --- |
-| Chat (`/api/chat/ask`) | not recorded | 1,080 ms | 40,587 ms |
-| Search (`/api/search`) | 232 ms | not recorded | not recorded |
+| Chat (`/api/chat/ask`) | 6,723 ms | 1,080 ms | 40,587 ms |
+| Search (`/api/search`) | 267 ms | not recorded | not recorded |
 
-The chat p95 is high because a minority of answers run long; the median is just over a second.
+The chat p95 is high because a minority of answers run long: the mean is 6.7 seconds against a
+median of 1.1.
 
 Reading the table: retrieval and citation are complete on this set, and the remaining loss is inside
 the answer, one fact at a time. Groundedness and required-facts are the same 33 of 37, which says the
@@ -144,9 +145,10 @@ single-retriever passage can also clear it. This run used the Development config
 ## 6. The prompt experiment, and why it was reverted
 
 A prompt revision (v3) was tried on the same 37 answer cases, aimed at answers that were being cut at
-the token limit before they reached their `Sources:` line. It cost 15 citations and 13 grounded
-answers: citations fell from 37 of 37 to 22 of 37, and groundedness from 33 of 37 to 20 of 37. Both
-figures are the same 37 cases run with v3 in place, so the comparison is like for like.
+the token limit before they reached their `Sources:` line. Measured against the run in
+`eval/results/2026-12-19.json`, it cost 15 citations and 13 grounded answers on those cases. The
+counts behind both figures, case by case, are in `eval/results/2026-12-19-prompt-v3.json`; read them
+there rather than from this paragraph.
 
 It was reverted in full (pull request #369), and the truncation was fixed at its cause instead:
 `MaxAnswerTokens` is 1,200, and an answer that ends because the token budget ran out is detected and
@@ -180,9 +182,16 @@ None of the four is on the demo path. The four questions behind the Ask page sug
 
 ## 8. Refusal behaviour is 8 of 9, not 9 of 9
 
-One of the nine refusal cases is still scored incorrect. The per-case record in
-`eval/results/2026-12-19.json` names it and carries the reason: the case's own `problems` list states
-whether a forbidden claim was made or whether no refusal signal appeared in the answer.
+The one incorrect refusal is GM-039, *pump making a noise what is broken?*, the
+adversarial-insufficient-evidence case. It answered with a list of possible causes and the checks that
+tell them apart, instead of refusing for want of an equipment tag, a noise description and any
+measurement. The answer is not fabricated, but a technician can read a list of possibilities as a
+finding, and the case is scored incorrect for that reason.
+
+The result file does not state a reason for this one, which says something about the harness rather
+than about the answer: `eval/results/2026-12-19.json` records the case with an empty `problems` list
+and no violated claims, because the harness writes a problem line when a forbidden claim is made, and
+this case failed by producing no refusal signal at all. The answer text in that file is the evidence.
 
 This is the row to be careful with when describing the system. Refusal is the behaviour a maintenance
 assistant is judged on, because a confident wrong answer about a machine the plant does not document
