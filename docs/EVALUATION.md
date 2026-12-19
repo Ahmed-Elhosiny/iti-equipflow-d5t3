@@ -31,7 +31,14 @@ evaluation. The harness in `eval/` is.
 - Target: the API running locally in its Development configuration, against a local Postgres 18
   database with pgvector. The base URL it was given is recorded in the result file as `baseUrl`.
 - Models: one chat model, `qwen2.5:7b-instruct`, and one embedding model, `mxbai-embed-large`, both
-  served by Ollama and reached through a proxy on the test machine.
+  served by Ollama and reached through a proxy on the test machine. **The result file does not record
+  either model or the provider.** The file this document reports,
+  `eval/results/2026-12-19-gm041-fix.json`, holds `baseUrl`, `corpusDocuments`, `durationSeconds`,
+  `generatedAt`, `byPhrasing`, `cases` and `metrics`, and no field that names a model, and none of
+  the other result files in `eval/results/` does either. The model named here is therefore a
+  statement about the configuration the API ran under, not something the artifact proves; checking it
+  means looking at the Ollama instance and the API configuration at run time, which the file does not
+  preserve.
 - Corpus: the 30 seeded plant documents, the same corpus the application ships with.
 - Run time: 305.4 seconds for all 46 cases.
 
