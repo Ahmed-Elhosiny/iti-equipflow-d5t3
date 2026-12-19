@@ -12,4 +12,9 @@ public interface IUserRepository
     /// True when an account already uses this username, ignoring case.
     /// </summary>
     Task<bool> UsernameExistsAsync(string username, CancellationToken ct);
+
+    /// <summary>
+    /// Every account, ordered by username, for the manager's crew view.
+    /// </summary>
+    Task<IReadOnlyList<User>> GetAllAsync(CancellationToken ct);
 }

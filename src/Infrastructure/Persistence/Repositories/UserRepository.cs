@@ -18,6 +18,9 @@ public class UserRepository(EquipFlowDbContext context) : IUserRepository
         await context.SaveChangesAsync(ct);
     }
 
+    public async Task<IReadOnlyList<User>> GetAllAsync(CancellationToken ct) =>
+        await context.Users.OrderBy(u => u.Username).ToListAsync(ct);
+
     public async Task<bool> UsernameExistsAsync(string username, CancellationToken ct)
     {
         var normalized = username.Trim().ToLower();

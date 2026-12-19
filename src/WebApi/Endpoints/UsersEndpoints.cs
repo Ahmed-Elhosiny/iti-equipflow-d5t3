@@ -1,14 +1,15 @@
 using System.Security.Claims;
 using System.Text.RegularExpressions;
 using EquipFlow.Application.Users.Commands;
+using EquipFlow.Application.Users.Queries;
 using EquipFlow.Domain.Constants;
 using MediatR;
 
 namespace EquipFlow.WebApi.Endpoints;
 
 /// <summary>
-/// Maps the account creation endpoint. Accounts are only ever created by a Manager or a
-/// Supervisor who is already signed in; there is no public sign-up path.
+/// Maps the account routes. Accounts are only ever created by a Manager or a Supervisor who is
+/// already signed in; there is no public sign-up path, and the only other route reads the list.
 /// </summary>
 public static class UsersEndpoints
 {
@@ -39,7 +40,25 @@ public static class UsersEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict)
             .Produces(StatusCodes.Status401Unauthorized);
 
+        app.MapGet("/api/users", GetUsers)
+            .WithName("GetUsers")
+            .WithTags("Users")
+            .WithSummary("List the accounts a manager or supervisor can see")
+            .WithDescription(
+                "Manager or Supervisor only. Returns id, username, role and whether the account is " +
+                "active. Read only: there is no route that edits, deactivates or deletes an account.")
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Manager, Roles.Supervisor))
+            .Produces<IReadOnlyList<UserAccountDto>>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden);
+
         return app;
+    }
+
+    private static async Task<IResult> GetUsers(ISender sender, CancellationToken cancellationToken)
+    {
+        var accounts = await sender.Send(new GetUsersQuery(), cancellationToken);
+        return Results.Ok(accounts);
     }
 
     private static async Task<IResult> CreateUser(
