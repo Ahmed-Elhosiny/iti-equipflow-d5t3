@@ -6,9 +6,25 @@ namespace EquipFlow.Infrastructure.Text;
 
 public sealed partial class StructureAwareTextChunker : ITextChunker
 {
+    /// <summary>
+    /// The most words a line may hold and still count as a heading. A procedure step is a sentence
+    /// and runs longer than this, which is what keeps "1. Isolate and lock out the pump." in the
+    /// body where it belongs.
+    /// </summary>
+    private const int MaxHeadingWords = 6;
+
     // Regex to match Markdown headers: # Header 1, ## Header 2, etc.
     [GeneratedRegex(@"^(#{1,6})\s+(.+)$", RegexOptions.Multiline)]
     private static partial Regex HeaderRegex();
+
+    /// <summary>
+    /// A numbered heading in text extracted from a PDF or DOCX, where headings are plain lines such
+    /// as "4. Removal" or "2.3 Tools". The number must be followed by a dot or a closing bracket,
+    /// and the line must not run on into a sentence, so a numbered step is not mistaken for a
+    /// heading and stripped out of its own paragraph.
+    /// </summary>
+    [GeneratedRegex(@"^(\d+(?:\.\d+)*)[.)]\s+([A-Z][^.!?]{1,44})$")]
+    private static partial Regex NumberedHeadingRegex();
 
     public IReadOnlyList<ChunkResult> ChunkText(
         string text,
@@ -22,7 +38,9 @@ public sealed partial class StructureAwareTextChunker : ITextChunker
         if (text.Length == 0) return [];
 
         var chunks = new List<ChunkResult>();
-        var blocks = SplitByHeaders(text);
+        var blocks = HeaderRegex().IsMatch(text)
+            ? SplitByMarkdownHeaders(text)
+            : SplitByNumberedHeadings(text);
 
         foreach (var block in blocks)
         {
@@ -33,7 +51,7 @@ public sealed partial class StructureAwareTextChunker : ITextChunker
         return chunks;
     }
 
-    private static List<(string Text, string? Section)> SplitByHeaders(string text)
+    private static List<(string Text, string? Section)> SplitByMarkdownHeaders(string text)
     {
         var blocks = new List<(string Text, string? Section)>();
         var lines = text.Split('\n');
@@ -67,6 +85,76 @@ public sealed partial class StructureAwareTextChunker : ITextChunker
         }
 
         return blocks;
+    }
+
+    /// <summary>
+    /// Splits extracted text on numbered headings.
+    /// </summary>
+    /// <remarks>
+    /// Extracted text has no markdown, so a heading is a numbered line on its own. The heading line
+    /// becomes the section and leaves the body, exactly as a markdown heading does, so a chunk's
+    /// text reads the same whichever format it came from.
+    /// </remarks>
+    private static List<(string Text, string? Section)> SplitByNumberedHeadings(string text)
+    {
+        var blocks = new List<(string Text, string? Section)>();
+        var lines = text.Split('\n');
+
+        var currentSection = (string?)null;
+        var currentText = new StringBuilder();
+
+        foreach (var rawLine in lines)
+        {
+            var line = rawLine.TrimEnd('\r');
+            var heading = MatchNumberedHeading(line);
+
+            if (heading is not null)
+            {
+                if (currentText.Length > 0)
+                {
+                    blocks.Add((currentText.ToString().Trim(), currentSection));
+                    currentText.Clear();
+                }
+
+                currentSection = heading;
+            }
+            else
+            {
+                currentText.AppendLine(line);
+            }
+        }
+
+        if (currentText.Length > 0)
+        {
+            blocks.Add((currentText.ToString().Trim(), currentSection));
+        }
+
+        return blocks;
+    }
+
+    private static string? MatchNumberedHeading(string line)
+    {
+        var trimmed = line.Trim();
+        if (trimmed.Length == 0)
+        {
+            return null;
+        }
+
+        var match = NumberedHeadingRegex().Match(trimmed);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        var title = match.Groups[2].Value.Trim();
+        if (title.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length > MaxHeadingWords)
+        {
+            return null;
+        }
+
+        // The section keeps its number, the way a markdown heading does ("## 4. Removal" is
+        // "4. Removal"), so a citation reads the same whichever format the document came from.
+        return match.Value.Trim();
     }
 
     private static List<ChunkResult> ChunkSingleBlock(string text, string? section, int maxChunkSize, int overlap)
