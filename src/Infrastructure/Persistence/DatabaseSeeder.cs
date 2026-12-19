@@ -231,7 +231,7 @@ public class DatabaseSeeder
                     document.Id,
                     chunkResult.Text,
                     chunkMetadata,
-                    chunkResult.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length,
+                    planned[index].TokenCount,
                     seedDocument.EquipmentId,
                     seedDocument.ProductionLine);
 

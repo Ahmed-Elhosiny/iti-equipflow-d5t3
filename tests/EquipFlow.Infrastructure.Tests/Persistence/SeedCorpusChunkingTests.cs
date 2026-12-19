@@ -36,6 +36,19 @@ public sealed class SeedCorpusChunkingTests
     }
 
     [Fact]
+    public void TheSeededCorpusIsStillTwoHundredAndSixtyThreeChunks()
+    {
+        // 263 is the number every published retrieval figure was measured on. The upload path now
+        // shares this plan, so this test is the guard that sharing it did not move the seeded corpus.
+        var chunker = new StructureAwareTextChunker();
+
+        var total = SeedDocumentLoader.Load()
+            .Sum(document => SeedChunkPlan.Plan(chunker, document.Body, document.Title).Count);
+
+        Assert.Equal(263, total);
+    }
+
+    [Fact]
     public void EverySeedSectionFitsInsideOneChunk()
     {
         var chunker = new StructureAwareTextChunker();

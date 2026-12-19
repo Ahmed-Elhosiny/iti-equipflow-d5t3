@@ -1,3 +1,4 @@
+using EquipFlow.Application.Features.Documents.Chunking;
 using EquipFlow.Application.Ports;
 using EquipFlow.Domain.Entities;
 using Microsoft.Extensions.Logging;
@@ -40,15 +41,19 @@ public sealed class IngestDocumentCommandHandler
 
         try
         {
-            var rawText = await _extractor.ExtractTextAsync(
+            // The extracted text keeps its line breaks. Collapsing them into single spaces, as this
+            // used to, removed the line structure the section headings live on, so no section was
+            // ever detected in an upload and every chunk carried the one section the manager typed.
+            var extracted = await _extractor.ExtractAsync(
                 request.FileStream,
                 request.FileName,
                 cancellationToken);
-            var cleanedText = string.Join(' ', rawText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
             // FR-010: Idempotent re-ingestion. Hash the cleaned content and short-circuit
-            // if a non-failed document with the same content already exists.
-            var contentHash = DocumentContentHasher.ComputeHash(cleanedText);
+            // if a non-failed document with the same content already exists. The hash input is
+            // still the whitespace-collapsed text, so a document ingested before this change is
+            // recognised as the same document rather than duplicated.
+            var contentHash = DocumentContentHasher.ComputeHash(CollapseWhitespace(extracted.Text));
             var existing = await _documentRepository.GetByContentHashAsync(contentHash, cancellationToken);
             if (existing is not null && existing.Status != DocumentStatus.Failed)
             {
@@ -59,39 +64,58 @@ public sealed class IngestDocumentCommandHandler
                 return existing.Id;
             }
 
-            var chunks = _chunker.ChunkText(cleanedText);
-            var chunkTexts = chunks.Select(c => c.Text).ToList();
+            // The file name is the document's title, so the title page is recognised the same way a
+            // seed document's is.
+            var documentTitle = Path.GetFileNameWithoutExtension(request.FileName);
+            var planned = DocumentChunkPlan.Plan(_chunker, extracted, documentTitle);
+            if (planned.Count == 0)
+            {
+                // A file that is nothing but its own title page: keep that page rather than store a
+                // document with no chunks at all.
+                planned = DocumentChunkPlan.Plan(_chunker, extracted, documentTitle, dropTitlePage: false);
+            }
+
+            if (planned.Count == 0)
+            {
+                throw new InvalidOperationException(
+                    $"The extracted text of '{request.FileName}' produced no chunks.");
+            }
+
+            var chunkTexts = planned.Select(entry => entry.Chunk.Text).ToList();
 
             var embeddings = await _embeddingPort.GenerateEmbeddingsAsync(
                 chunkTexts,
                 cancellationToken);
 
-            if (embeddings.Length != chunks.Count)
+            if (embeddings.Length != planned.Count)
                 throw new InvalidOperationException("The embedding count must match the chunk count.");
 
             document = new Document(request.FileName, request.Type, request.Metadata);
             document.SetContentHash(contentHash);
             document.MarkAsProcessing();
 
-            var documentChunks = new List<DocumentChunk>(chunks.Count);
-            for (var index = 0; index < chunks.Count; index++)
+            var documentChunks = new List<DocumentChunk>(planned.Count);
+            for (var index = 0; index < planned.Count; index++)
             {
-                var chunkResult = chunks[index];
-                
+                var entry = planned[index];
+
                 // CRITICAL FIX: Always create a new instance of the owned type using 'with'.
                 // Sharing the same reference between Document and DocumentChunk violates 
                 // EF Core's exclusive ownership rules for [Owned] types and corrupts the Change Tracker.
-                var chunkMetadata = request.Metadata with 
-                { 
-                    Section = chunkResult.Section ?? request.Metadata.Section 
+                var chunkMetadata = request.Metadata with
+                {
+                    Section = entry.Chunk.Section ?? request.Metadata.Section,
+                    PageNumber = entry.PageNumber
                 };
 
                 var chunk = new DocumentChunk(
                     document.Id,
-                    chunkResult.Text,
+                    entry.Chunk.Text,
                     chunkMetadata,
-                    chunkResult.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length);
-                    
+                    entry.TokenCount,
+                    request.EquipmentId,
+                    request.ProductionLine);
+
                 chunk.SetEmbedding(embeddings[index]);
                 document.AddChunk(chunk);
                 documentChunks.Add(chunk);
@@ -118,4 +142,14 @@ public sealed class IngestDocumentCommandHandler
             throw new DocumentIngestionFailedException(request.FileName, exception);
         }
     }
-}
+
+    /// <summary>
+    /// Collapses every run of whitespace to a single space.
+    /// </summary>
+    /// <remarks>
+    /// Used only to compute the content hash, so that the same file hashes to the same value before
+    /// and after the upload path started preserving structure. It is not what gets chunked.
+    /// </remarks>
+    private static string CollapseWhitespace(string text) =>
+        string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+    }

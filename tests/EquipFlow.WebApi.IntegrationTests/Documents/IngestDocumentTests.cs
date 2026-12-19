@@ -18,9 +18,11 @@ namespace EquipFlow.WebApi.IntegrationTests.Documents;
 public sealed class IngestDocumentTests : IClassFixture<DocumentWebApplicationFactory>
 {
     private readonly HttpClient client;
+    private readonly DocumentWebApplicationFactory factory;
 
     public IngestDocumentTests(DocumentWebApplicationFactory factory)
     {
+        this.factory = factory;
         client = factory.CreateClient();
     }
 
@@ -58,6 +60,36 @@ public sealed class IngestDocumentTests : IClassFixture<DocumentWebApplicationFa
     }
 
     [Fact]
+    public async Task IngestDocument_WithEquipmentAndLine_StoresThemOnTheChunk()
+    {
+        using var content = CreateMultipartContent(
+            "manual.pdf",
+            [0x25, 0x50, 0x44, 0x46],
+            ("equipmentId", "P-101"),
+            ("productionLine", "Line-1"));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/documents")
+        {
+            Content = content
+        };
+        request.Headers.Add(TestAuthHandler.RoleHeader, "Manager");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(System.Net.HttpStatusCode.Created);
+
+        // Read the chunks the endpoint actually stored: the form fields have to survive the
+        // endpoint, the command and the chunk constructor, not just the model binding.
+        var stored = factory.DocumentChunkRepository.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(
+                EquipFlow.Application.Ports.IDocumentChunkRepository.AddRangeAsync))
+            .SelectMany(call => (IEnumerable<EquipFlow.Domain.Entities.DocumentChunk>)call.GetArguments()[0]!)
+            .ToList();
+
+        stored.Should().Contain(chunk =>
+            chunk.EquipmentId == "P-101" && chunk.ProductionLine == "Line-1");
+    }
+
+    [Fact]
     public async Task IngestDocument_InvalidFile_ReturnsBadRequest()
     {
         using var content = CreateMultipartContent("manual.txt", []);
@@ -72,11 +104,19 @@ public sealed class IngestDocumentTests : IClassFixture<DocumentWebApplicationFa
         response.StatusCode.Should().Be(System.Net.HttpStatusCode.BadRequest);
     }
 
-    private static MultipartFormDataContent CreateMultipartContent(string fileName, byte[] bytes)
+    private static MultipartFormDataContent CreateMultipartContent(
+        string fileName,
+        byte[] bytes,
+        params (string Name, string Value)[] fields)
     {
         var content = new MultipartFormDataContent();
         content.Add(new ByteArrayContent(bytes), "file", fileName);
         content.Add(new StringContent("EquipmentManual"), "type");
+        foreach (var (name, value) in fields)
+        {
+            content.Add(new StringContent(value), name);
+        }
+
         return content;
     }
 
@@ -85,6 +125,10 @@ public sealed class IngestDocumentTests : IClassFixture<DocumentWebApplicationFa
 
 public sealed class DocumentWebApplicationFactory : WebApplicationFactory<Program>
 {
+    /// <summary>The chunk repository the endpoint's ingestion writes to, so a test can read what was stored.</summary>
+    public IDocumentChunkRepository DocumentChunkRepository { get; } =
+        Substitute.For<IDocumentChunkRepository>();
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -103,8 +147,8 @@ public sealed class DocumentWebApplicationFactory : WebApplicationFactory<Progra
             services.RemoveAll<IDocumentChunkRepository>();
 
             var extractor = Substitute.For<IDocumentExtractor>();
-            extractor.ExtractTextAsync(Arg.Any<Stream>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-                .Returns(Task.FromResult("dummy text"));
+            extractor.ExtractAsync(Arg.Any<Stream>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+                .Returns(Task.FromResult(ExtractedDocument.FromText("dummy text")));
 
             var chunker = Substitute.For<ITextChunker>();
             chunker.ChunkText(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>())
@@ -118,7 +162,8 @@ public sealed class DocumentWebApplicationFactory : WebApplicationFactory<Progra
             services.AddSingleton<ITextChunker>(chunker);
             services.AddSingleton(embeddingPort);
             services.AddSingleton(Substitute.For<IDocumentRepository>());
-            services.AddSingleton(Substitute.For<IDocumentChunkRepository>());
+            // Registered as the factory's own instance, so a test can read what ingestion stored.
+            services.AddSingleton(DocumentChunkRepository);
         });
     }
 }

@@ -19,7 +19,7 @@ public sealed class DocumentExtractorRouter : IDocumentExtractor
         _docxExtractor = docxExtractor;
     }
 
-    public Task<string> ExtractTextAsync(
+    public Task<ExtractedDocument> ExtractAsync(
         Stream fileStream,
         string fileName,
         CancellationToken cancellationToken)
@@ -31,8 +31,8 @@ public sealed class DocumentExtractorRouter : IDocumentExtractor
 
         return extension switch
         {
-            ".pdf" => _pdfExtractor.ExtractTextAsync(fileStream, fileName, cancellationToken),
-            ".docx" => _docxExtractor.ExtractTextAsync(fileStream, fileName, cancellationToken),
+            ".pdf" => _pdfExtractor.ExtractAsync(fileStream, fileName, cancellationToken),
+            ".docx" => _docxExtractor.ExtractAsync(fileStream, fileName, cancellationToken),
             _ => throw new NotSupportedException($"Document format '{extension}' is not supported. Only .pdf and .docx are allowed.")
         };
     }

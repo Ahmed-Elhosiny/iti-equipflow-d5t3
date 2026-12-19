@@ -149,7 +149,7 @@ dotnet test tests/EquipFlow.IntegrationTests --filter "CostGovernorEvalTests"
 Follow this numbered script to experience every core capability of the D5T3 variant:
 
 1. **Authenticate:** Use the `/api/auth/login` endpoint in Swagger to get a JWT token for a `Technician` (password: `password`).
-2. **Ingest a Document:** POST a PDF to `/api/documents` to observe the structure-aware chunking and idempotent ingestion pipeline.
+2. **Ingest a Document:** As a `Manager`, POST a PDF to `/api/documents` with `equipmentId` and `productionLine` set (for example `P-101` and `Line-1`). The document is chunked the same way the seeded corpus is: one numbered section per chunk (`1. Scope`, `2. Tools and Equipment`, ...), each chunk carrying the page it starts on and the equipment it belongs to. Ask a question the document answers and the citation names its section and page. Posting the same file again returns the same document id instead of a duplicate. A PDF with no numbered headings is stored as one section, and a DOCX cites no page because the format carries none.
 3. **Ask a Grounded Question:** Send a POST request to `/api/chat` with: *"What are the common causes of P-101 overheating?"* Observe the verifiable citations in the response.
 4. **Run the Multi-Agent Workflow:** POST to `/api/ai/analyze` with the symptom: *"Pump P-101 is drawing 18% more current than normal and discharge pressure is low."* Observe the 3-agent sequential execution (Symptom → Diagnostic → Work Order).
 5. **Act on the Approval Gate:** Take the `WorkOrderId` from the previous step and POST to `/api/workorders/{id}/submit`. Then, log in as a `Supervisor` and POST to `/api/workorders/{id}/approve`.
