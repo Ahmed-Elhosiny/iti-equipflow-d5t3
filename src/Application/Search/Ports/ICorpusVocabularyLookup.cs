@@ -1,16 +1,21 @@
 namespace EquipFlow.Application.Search.Ports;
 
 /// <summary>
-/// Answers whether the corpus uses any of the words in a question.
+/// Answers how much of the corpus uses a word, so the pipeline can tell a question the corpus can
+/// answer from a question that only happens to share an ordinary English word with it.
 /// </summary>
 public interface ICorpusVocabularyLookup
 {
     /// <summary>
-    /// Returns true when at least one of <paramref name="terms"/> appears in an indexed document
-    /// of the corpus. Stops at the first match, because the caller only asks whether the question
-    /// touches the corpus at all.
+    /// Number of documents in the corpus that retrieval can search.
     /// </summary>
-    Task<bool> AnyTermKnownAsync(
-        IReadOnlyCollection<string> terms,
+    Task<int> CountDocumentsAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Number of those documents whose text contains <paramref name="term"/>. Zero means the
+    /// corpus does not use the word at all.
+    /// </summary>
+    Task<int> CountDocumentsContainingAsync(
+        string term,
         CancellationToken cancellationToken = default);
 }
