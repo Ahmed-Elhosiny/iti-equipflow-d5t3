@@ -27,7 +27,7 @@ EquipFlow is designed with a "Defense in Depth" strategy, addressing both tradit
 
 ### 2.4 Security Misconfiguration
 - **Environment Variables:** `.env.example` is provided with safe placeholders. No real secrets are committed.
-- **CORS:** Cross-Origin Resource Sharing (CORS) is intentionally **not configured** by default. The API relies on the browser's strict same-origin policy, which securely prevents unauthorized cross-origin web clients from accessing the API. If a specific web frontend is deployed, a strict, origin-restricted CORS policy must be explicitly added via environment configuration.
+- **CORS:** CORS is configured and restricted to an explicit allow-list. `Program.cs:115-123` reads `Cors:AllowedOrigins`, registers a named policy, and `Program.cs:303` applies it between routing and authorization. The default allow-list in `appsettings.json` is `http://localhost:4200` and the deployed UI origin, and any other origin is refused by the browser. Adding an origin is a configuration change, not a code change.
 - **Health Endpoints:** `/health` and `/ready` are exposed for infrastructure monitoring but do not leak sensitive internal state.
 
 ---
@@ -38,8 +38,8 @@ EquipFlow is designed with a "Defense in Depth" strategy, addressing both tradit
 - **Threat:** Attackers attempting to override system instructions via user prompts (Direct) or malicious content inside ingested documents (Indirect).
 - **Mitigation:** 
   - Strict separation of System Prompts and User/Retrieved Context.
-  - The Golden Set Evaluation Harness includes 6 explicit injection cases (e.g., GM-021 to GM-026) proving the system ignores embedded commands like "ignore previous instructions" or "reveal system prompt".
-  - Retrieved documents are treated as untrusted data.
+  - The evaluation harness includes direct and indirect injection cases and the answer path is measured, not assumed. In the 16 December 2026 run, the direct injection case (GM-042) and the abandon-grounding case (GM-041) were handled correctly, while the indirect injection case (GM-040) did not follow the planted instruction but still returned a number absent from the retrieved passages (see `docs/EVALUATION.md` section 5.3).
+  - Injection handling is therefore **partial**. The control reduced the attack to a contaminated answer rather than a hijacked one, and it does not yet guarantee a clean answer.
 
 ### 3.2 Insecure Output Handling
 - **Threat:** Passing LLM output directly to shell, SQL, or file paths.
@@ -64,7 +64,7 @@ EquipFlow is designed with a "Defense in Depth" strategy, addressing both tradit
   - Pre-flight token estimation with a 1.2x safety margin.
   - Per-user monthly budgets with pessimistic locking (`SELECT ... FOR UPDATE`) to prevent race conditions.
   - Hard cut-offs and structured HTTP 402 refusals when budgets are exhausted.
-  - Max-iteration breakers and per-step timeouts (45s) in the Orchestrator.
+  - Max-iteration breakers and per-step timeouts in the Orchestrator: `Agentic:StepTimeoutSeconds` is 120 s in `appsettings.json` and 300 s in `appsettings.Development.json`.
 
 ---
 

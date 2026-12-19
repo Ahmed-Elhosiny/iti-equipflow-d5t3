@@ -430,6 +430,7 @@ CREATE INDEX idx_agent_events_timestamp ON agent_events(timestamp);
 | **CQRS Pattern** | MediatR commands/queries | ✅ All handlers implemented | ✅ Complete |
 | **Work Order Lifecycle** | Draft → PendingApproval → Approved/Rejected → Dispatched | ✅ Full state machine | ✅ Complete |
 | **Safety Prerequisites** | Mandatory/optional gates | ✅ Structural enforcement | ✅ Complete |
+| **Safety step citations** | Every safety prerequisite names the passage it came from, the way diagnostic steps do | ⚠️ `DiagnosticStep` carries an `EvidenceChunkId`; `SafetyPrerequisite` carries only `Description` and `IsMandatory`, so a safety step renders without a passage | ⚠️ In Progress |
 | **Supervisor Approval** | Role-based approval gate | ✅ Audit trail included | ✅ Complete |
 | **Cost Governor** | Pre-flight + reservation + cascade | ✅ Pessimistic locking | ✅ Complete |
 | **RAG Foundation** | Hybrid search + RRF | ✅ pgvector + FTS + RRF | ✅ Complete |
