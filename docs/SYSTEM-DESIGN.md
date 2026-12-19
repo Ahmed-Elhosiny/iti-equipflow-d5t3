@@ -105,11 +105,27 @@ pgvector Storage (DocumentChunk table, one row per section)
 
 **Documents uploaded through the API**
 
-`IngestDocumentCommandHandler` calls the chunker with its defaults: 500 **characters**, 50 overlap.
-The unit there is a character window inside a section, not a whole section. This is a real asymmetry:
-an uploaded copy of a seed document is chunked differently from the seeded one, and the evaluation
-numbers in `docs/EVALUATION.md` describe the seeded path only. It is recorded in the gap table below
-rather than papered over.
+An upload goes through the same plan as the seed. `IngestDocumentCommandHandler` extracts the file
+page by page, keeps the line breaks, and calls `DocumentChunkPlan.Plan` at the same 2,100 character
+budget with 100 characters of overlap, so one section is one chunk on both paths.
+
+What the upload path adds on top of the seed path:
+
+- **Line breaks are kept.** They used to be collapsed into single spaces before chunking, which
+  removed the line structure that headings live on, so no section was ever detected and every chunk
+  carried the one section string the manager typed. That is why the two paths drifted apart.
+- **Sections come from the document's own headings.** The chunker splits on markdown headings when
+  the text has them and on numbered headings such as "4. Removal" or "2.3 Tools" when it does not.
+- **The page comes from the extractor.** Each chunk is cited as the page its text starts on, read off
+  the extractor's page map; a section that runs across a page break stays one chunk and is cited as
+  the page it starts on. A DOCX has no pages, so its chunks carry no page number rather than a made
+  up one.
+- **Equipment and line are recorded** from the upload request, on the chunk as well as the document.
+- **The title page is dropped** the same way as in the seed: a block whose section, or whose first
+  line, is the document's own title is not stored. A file that is nothing but its title page keeps
+  it rather than becoming a document with no chunks.
+- **The content hash is still computed on the whitespace-collapsed text**, so a document ingested
+  before this change is recognised as the same document on re-upload rather than duplicated.
 
 **ADR-002: Structure-Aware Chunking**
 - **Decision:** Split on document structure (headers, numbered lists) and pack each block to a
@@ -117,7 +133,8 @@ rather than papered over.
 - **Rationale:** Preserves the sequence of safety procedures and SOPs; the six-step lockout sequence
   returns as a sequence rather than as three fragments
 - **Seed budget:** 2,100 characters, which makes one section one chunk for this corpus
-- **Upload budget:** the chunker default of 500 characters with 50 overlap
+- **Upload budget:** the same 2,100 characters and 100 overlap, through `DocumentChunkPlan`, so a
+  section is the unit on both paths
 
 ### 3.2 Hybrid Retrieval (ADR-005)
 
@@ -447,7 +464,10 @@ CREATE INDEX idx_agent_events_timestamp ON agent_events(timestamp);
 ### ADR-002: Structure-Aware Chunking
 - **Decision:** Hierarchical chunking based on document structure (headers, numbered lists)
 - **Rationale:** Preserves context of safety procedures and SOPs
-- **Fallback:** Fixed-size chunking (500 tokens, 50 overlap) for unstructured text
+- **Fallback:** a document whose headings are neither markdown nor numbered becomes one section,
+  chunked to the same 2,100 character budget with 100 characters of overlap. There is no
+  fixed-window path left; the fallback is section granularity without detected headings, not
+  fixed-size chunking.
 
 ### ADR-003: PostgreSQL + pgvector
 - **Decision:** Unified relational and vector store
