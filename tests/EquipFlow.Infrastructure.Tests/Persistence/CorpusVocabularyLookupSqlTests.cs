@@ -74,4 +74,34 @@ public sealed class CorpusVocabularyLookupSqlTests
         Assert.Contains("websearch_to_tsquery('english'", sql);
         Assert.Contains("= ANY", sql);
     }
+    [Fact]
+    public void SectionReaderPredicate_OrdersByTheSectionPage()
+    {
+        // The named-document pass reads a document's sections in the order they are written, and the
+        // page number is what orders them. If this stops translating, the sections come back in an
+        // arbitrary order and a procedure is handed to the model shuffled.
+        var options = new DbContextOptionsBuilder<EquipFlowDbContext>()
+            .UseNpgsql("Host=localhost;Port=5432;Database=equipflow;Username=equipflow;Password=equipflow_password",
+                npgsql => npgsql.UseVector())
+            .Options;
+        using var context = new EquipFlowDbContext(options);
+
+        var ids = new List<Guid> { Guid.NewGuid() };
+        var query = context.DocumentChunks
+            .AsNoTracking()
+            .Join(
+                context.Documents.AsNoTracking(),
+                chunk => chunk.DocumentId,
+                document => document.Id,
+                (chunk, document) => new { Chunk = chunk, Document = document })
+            .Where(candidate => ids.Contains(candidate.Chunk.DocumentId))
+            .OrderBy(candidate => candidate.Chunk.Metadata.PageNumber)
+            .ThenBy(candidate => candidate.Chunk.Id);
+
+        var sql = query.ToQueryString();
+
+        Assert.Contains("metadata_page_number", sql);
+        Assert.Contains("ORDER BY", sql);
+    }
 }
+
