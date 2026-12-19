@@ -50,7 +50,7 @@ Run `-- --help` for the full option list.
 
 ## How long it takes
 
-The measured runs are in `eval/results/`: 269.7 seconds for 42 cases on 16 December and 321.7 seconds
+The measured runs are in `eval/results/`: 269.7 seconds for 42 cases on 16 December and 305.4 seconds
 for 46 cases on 19 December, both against a local Ollama on the same machine. Treat 15 to 40 minutes as
 the range for a slower CPU-only setup and 5 to 10 minutes for a GPU or Apple Silicon; `--retrieval-only`
 takes about 2 minutes, almost all of it embedding calls.
@@ -196,7 +196,13 @@ immediately if retrieval misses.
 - Four answer cases in the 19 December run miss exactly one required fact each (GM-008, GM-020,
   GM-028, GM-032). The check is a literal substring match, so a paraphrase counts as a miss. Read them
   before quoting groundedness as a factual error rate.
-- Refusal correctness is 8 of 9, not 9 of 9. The result file names the case and the reason.
+- Refusal correctness is 7 of 9, not 9 of 9. The result file names GM-041 and its reason; GM-039 is
+  recorded with an empty `problems` list, which is a gap in this harness rather than in the answer
+  (`docs/EVALUATION.md` section 8).
+- One answer case, GM-034, answered from the retrieved evidence but cited a different document than
+  the case expects. It is the only case that moved between the two runs of 19 December, with no
+  product change between them, so read a per-case line as one draw and the aggregate as the
+  measurement.
 - Two known product defects sit behind these numbers and are written up in `docs/EVALUATION.md`
   section 10: the compose stack's fallback provider is the mock, so a compose deployment has no
   working fallback, and the per-attempt model deadline covers `CompleteAsync` but not `StreamAsync`.
