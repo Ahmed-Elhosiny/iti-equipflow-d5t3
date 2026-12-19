@@ -128,4 +128,4 @@ public sealed class SearchDocumentsQueryHandler
 
         return SearchDocumentsQueryResult.Success(results);
     }
-    }
+}
