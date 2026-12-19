@@ -111,6 +111,44 @@ public sealed class LlmProviderSelectionTests
     }
 
     [Fact]
+    public void Resolve_ForTheComposeApiService_RunsOllamaAloneAndNamesNoMock()
+    {
+        // The api service's LLM block in docker-compose.yml: one provider, no fallback, no hosted
+        // key. It used to name Mock here, which this stack disables, so the provider factory threw
+        // before the chain's retry loop and a hiccup in Ollama surfaced as a 503.
+        var configuration = Build(new()
+        {
+            ["Llm:DefaultProvider"] = "Ollama",
+            ["Llm:FallbackProvider"] = string.Empty,
+            ["Llm:Ollama:BaseUrl"] = "http://ollama:11434",
+            ["Llm:Ollama:Model"] = "qwen2.5:7b-instruct",
+            ["Llm:OpenAI:ApiKey"] = string.Empty
+        });
+
+        var selection = LlmProviderSelection.Resolve(configuration);
+
+        selection.Primary.Should().Be("Ollama");
+        selection.Fallback.Should().BeEmpty();
+        selection.Chain.Should().Equal("Ollama");
+    }
+
+    [Fact]
+    public void Resolve_WhenTheFallbackRepeatsThePrimary_DropsIt()
+    {
+        // What compose would resolve to if the fallback were pointed at Ollama the way the
+        // Development settings are: Ollama alone, never Ollama then Ollama.
+        var configuration = Build(new()
+        {
+            ["Llm:DefaultProvider"] = "Ollama",
+            ["Llm:FallbackProvider"] = "Ollama"
+        });
+
+        var selection = LlmProviderSelection.Resolve(configuration);
+
+        selection.Chain.Should().Equal("Ollama");
+    }
+
+    [Fact]
     public void Resolve_DefaultsToOllamaWhenNoProviderIsConfigured()
     {
         var selection = LlmProviderSelection.Resolve(Build([]));
