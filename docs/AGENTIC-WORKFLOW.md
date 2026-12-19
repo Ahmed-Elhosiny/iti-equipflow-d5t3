@@ -263,6 +263,28 @@ await costGovernor.CommitAsync(userId, reservationId, actualCost);
 
 This prevents race conditions and silent overspending (CG-005).
 
+### 6.4 What a run costs, and what the budget means
+
+The ledger prices a run from the provider's own token counts:
+
+```
+actualCost = promptTokens/1000 x Llm:OpenAI:PromptTokenPricePer1K
+           + completionTokens/1000 x Llm:OpenAI:CompletionTokenPricePer1K
+```
+
+The rate is looked up by the model id the provider reports, falling back to the published
+gpt-4o-mini prices ($0.15 and $0.60 per million). Neither `qwen2.5:7b-instruct` nor the development
+proxy's `auto` is in the pricing table, so **every run is priced as gpt-4o-mini whatever actually
+answered**: a local answer carries a cost it does not have, and a dearer hosted model would be
+undercounted. The token counts are real; only the rate is a stand-in.
+
+A measured ask costs about $0.00024, so the seeded allowance of $5 per user per month
+(`CostGovernor:DefaultMonthlyBudgetUsd`) is roughly 20,000 asks. The allowance is a dollar figure and
+is seeded as one; it used to be derived from a token budget at a flat $1.00 per 1,000 tokens, about
+6,700 times the rate the ledger charges, which produced a $100 allowance nobody could spend. To
+demonstrate the refusal deliberately, a Manager or Supervisor sets a user's limit with
+`PUT /api/budgets/{userId}` rather than waiting for a month of asks.
+
 ---
 
 ## 7. Observability & Tracing

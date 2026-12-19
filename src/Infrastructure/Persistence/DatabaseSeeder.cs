@@ -145,10 +145,17 @@ public class DatabaseSeeder
         var managerId = Guid.Parse("00000000-0000-0000-0000-000000000003");
         var supervisorId = Guid.Parse("00000000-0000-0000-0000-000000000004");
 
-        // FIX: Calculate seeded USD budget based on the configured token budget.
-        // Baseline assumption: $1.00 USD per 1,000 tokens.
-        var tokens = _costGovernorOptions.Value.DefaultMonthlyTokenBudget;
-        var budgetUsd = (tokens / 1000m) * 1.00m;
+        // The monthly allowance is a dollar figure, and it is seeded as one. It used to be derived
+        // from DefaultMonthlyTokenBudget at a flat $1.00 per 1,000 tokens, which is about 6,700
+        // times the rate the ledger actually charges (Llm:OpenAI:PromptTokenPricePer1K is $0.15 per
+        // million), so 100,000 tokens produced a $100 allowance: an amount no user could spend, and
+        // the reason the cost refusal could not be reached. Only the ledger converts tokens to
+        // dollars; a budget does not convert them a second time at a different rate.
+        //
+        // $5 is about 20,000 asks at the measured cost of one ask (roughly $0.00024 with the
+        // gpt-4o-mini rates the ledger applies), which is a month of heavy use for one technician
+        // and still a limit a manager can lower to demonstrate the refusal.
+        var budgetUsd = _costGovernorOptions.Value.DefaultMonthlyBudgetUsd;
         if (budgetUsd <= 0) budgetUsd = 0.0001m; // Prevent zero/negative budgets
 
         var budgets = new List<UserBudget>
@@ -161,7 +168,7 @@ public class DatabaseSeeder
 
         _context.UserBudgets.AddRange(budgets);
         await _context.SaveChangesAsync(cancellationToken);
-        _logger.LogInformation("Seeded 4 User Budgets with {BudgetUsd} USD each (derived from {Tokens} tokens).", budgetUsd, tokens);
+        _logger.LogInformation("Seeded 4 User Budgets with {BudgetUsd} USD each (Budget:DefaultMonthlyBudgetUsd).", budgetUsd);
     }
 
     private async Task SeedDocumentsAsync(CancellationToken cancellationToken)
