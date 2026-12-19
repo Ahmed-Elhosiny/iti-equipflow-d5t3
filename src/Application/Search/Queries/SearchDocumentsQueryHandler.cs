@@ -64,13 +64,13 @@ public sealed class SearchDocumentsQueryHandler
         // documents is not a question this corpus can answer, and no relevance score can say so.
         // A passage found by one retriever scores 0.5 whatever its similarity, so without this the
         // nearest page on any topic clears a 0.40 threshold and gets quoted.
-        var outOfCorpusTerms = await _vocabularyGate.FindOutOfCorpusQuestionAsync(
+        var outOfCorpus = await _vocabularyGate.FindOutOfCorpusQuestionAsync(
             request.QueryText,
             cancellationToken);
-        if (outOfCorpusTerms is not null)
+        if (outOfCorpus is not null)
         {
             return SearchDocumentsQueryResult.Refused(
-                CorpusVocabularyGate.RefusalReason(outOfCorpusTerms),
+                CorpusVocabularyGate.RefusalReason(outOfCorpus),
                 RefusalKind.OutOfCorpus);
         }
 
