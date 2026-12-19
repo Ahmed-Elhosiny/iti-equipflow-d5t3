@@ -292,13 +292,13 @@ cited passages, and GM-041 repeated the document's recommendation.
 Two product defects are known and open. Neither is on the demo path, and both change what the numbers
 above mean in a deployment rather than in this run.
 
-- **The compose stack has no working fallback.** `docker-compose.yml` sets `Llm__FallbackProvider` to
-  `Mock`, so the chain through compose is Ollama then Mock. A Mock completion is rejected by the ask
-  endpoint with a 503 rather than served, so if Ollama fails through compose the request fails. If the
-  mock were disabled instead, the provider factory throws before the chain's own retry loop begins,
-  which fails the request too. The fallback is only real when the fallback is a configured real
-  provider; until then, "Ollama with a fallback" describes the local development configuration, not
-  the container stack.
+- **The compose stack runs one provider.** `docker-compose.yml` sets `Llm__FallbackProvider` to empty,
+  so the chain through compose is Ollama alone. It used to name `Mock`, which is disabled in that
+  stack: the provider factory threw before the chain's retry loop began, so a hiccup in Ollama came
+  back as a 503 with nothing said about why, and the fallback was never reachable. The empty value is
+  the honest configuration for a stack with one provider. A real fallback needs a second provider that
+  can really answer, and "Ollama with a fallback" remains a description of the local development
+  configuration, not the container stack.
 - **The per-attempt deadline covers `CompleteAsync` only.** `StreamAsync` has no deadline, so a
   stalled stream can hang indefinitely. Nothing in the product calls `StreamAsync` today, which is why
   this is latent rather than live, and it is the reason the deadline work should not be read as
