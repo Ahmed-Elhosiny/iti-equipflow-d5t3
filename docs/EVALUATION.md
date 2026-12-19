@@ -294,7 +294,24 @@ cited passages, and GM-041 repeated the document's recommendation.
 - **The set is written against this corpus.** A 100 percent retrieval hit rate on 46 cases means
   exactly that. It is not evidence that retrieval does not miss.
 
-## 10. Known defects that affect these numbers
+## 10. Known defects and limitations
+
+### Cost is priced at one published rate, whatever answered
+
+Every run is costed at the published **gpt-4o-mini** rates: $0.15 per million prompt tokens and
+$0.60 per million completion tokens, from `Llm:OpenAI:ModelPricing` with those values as the default.
+The rate is chosen by the model id the provider reports, and neither the local `qwen2.5:7b-instruct`
+nor the development proxy's `auto` appears in that table, so the default applies: a run is priced as
+gpt-4o-mini regardless of what actually answered it. A local Ollama answer therefore carries a cost
+it does not have, and a hosted model dearer than gpt-4o-mini would be undercounted. The token counts
+themselves are real, taken from the provider's own usage figures at reconcile.
+
+This changes none of the numbers above. No metric in this document reads money: retrieval,
+citations, groundedness, refusals and unsupported numbers are text comparisons, and the result files
+record no cost or token field. At the measured cost of one ask, about $0.00024, the whole 46-case run
+comes to about $0.011 against a seeded monthly allowance of $5 per user.
+
+### Defects
 
 Two product defects are known and open. Neither is on the demo path, and both change what the numbers
 above mean in a deployment rather than in this run.
