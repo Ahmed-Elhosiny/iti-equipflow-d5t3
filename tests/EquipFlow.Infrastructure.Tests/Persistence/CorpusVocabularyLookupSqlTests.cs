@@ -43,4 +43,35 @@ public sealed class CorpusVocabularyLookupSqlTests
         Assert.Contains("to_tsvector('english'", sql);
         Assert.Contains("websearch_to_tsquery('english'", sql);
     }
+    [Fact]
+    public void NamedDocumentPredicate_TranslatesToTextSearchSql()
+    {
+        // The named-document pass runs inside the request path and does not fail open, so a
+        // predicate the provider cannot translate would break every question that names a code.
+        var options = new DbContextOptionsBuilder<EquipFlowDbContext>()
+            .UseNpgsql("Host=localhost;Port=5432;Database=equipflow;Username=equipflow;Password=equipflow_password",
+                npgsql => npgsql.UseVector())
+            .Options;
+        using var context = new EquipFlowDbContext(options);
+
+        var ids = new List<Guid> { Guid.NewGuid() };
+        var anyOfTerms = "steps or ppe or loto";
+        var query = context.DocumentChunks
+            .AsNoTracking()
+            .Join(
+                context.Documents.AsNoTracking(),
+                chunk => chunk.DocumentId,
+                document => document.Id,
+                (chunk, document) => new { Chunk = chunk, Document = document })
+            .Where(candidate => candidate.Document.Status == DocumentStatus.Ready)
+            .Where(candidate => ids.Contains(candidate.Chunk.DocumentId))
+            .Where(candidate => EF.Functions
+                .ToTsVector("english", candidate.Chunk.Content)
+                .Matches(EF.Functions.WebSearchToTsQuery("english", anyOfTerms)));
+
+        var sql = query.ToQueryString();
+
+        Assert.Contains("websearch_to_tsquery('english'", sql);
+        Assert.Contains("= ANY", sql);
+    }
 }

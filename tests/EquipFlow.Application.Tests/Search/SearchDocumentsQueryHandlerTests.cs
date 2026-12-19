@@ -69,6 +69,7 @@ public sealed class SearchDocumentsQueryHandlerTests
             testOptions,
             KnownTags(),
             KnownVocabulary(),
+            NoNamedDocuments(),
             rerankerPort);
 
         // Act
@@ -190,6 +191,7 @@ public sealed class SearchDocumentsQueryHandlerTests
                 testOptions,
                 KnownTags(),
                 KnownVocabulary(),
+                NoNamedDocuments(),
                 rerankerPort),
             embeddingPort,
             vectorSearchPort,
@@ -217,7 +219,8 @@ public sealed class SearchDocumentsQueryHandlerTests
             new ReciprocalRankFusionService(),
             Microsoft.Extensions.Options.Options.Create(new AgenticOptions { MinRelevanceScore = 0.0 }),
             new CorpusScopeGate(tagLookup),
-            KnownVocabulary());
+            KnownVocabulary(),
+            NoNamedDocuments());
 
         // Act
         var result = await handler.Handle(
@@ -283,7 +286,8 @@ public sealed class SearchDocumentsQueryHandlerTests
             new ReciprocalRankFusionService(),
             Microsoft.Extensions.Options.Options.Create(new AgenticOptions { MinRelevanceScore = 0.40 }),
             KnownTags(),
-            new CorpusVocabularyGate(vocabularyLookup));
+            new CorpusVocabularyGate(vocabularyLookup),
+            NoNamedDocuments());
 
         // Act
         var result = await handler.Handle(
@@ -314,6 +318,145 @@ public sealed class SearchDocumentsQueryHandlerTests
         await keywordSearchPort.DidNotReceive().SearchAsync(
             Arg.Any<SearchQuery>(),
             Arg.Any<CancellationToken>());
+    }
+
+    /// <summary>
+    /// A resolver that finds no document code in the question, so a test about ranking is not also
+    /// a test about named documents.
+    /// </summary>
+    private static DocumentCodeResolver NoNamedDocuments()
+    {
+        var lookup = Substitute.For<ICorpusDocumentCodeLookup>();
+        lookup
+            .FindByCodeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<Guid>>(Array.Empty<Guid>()));
+        return new DocumentCodeResolver(lookup);
+    }
+
+    [Fact]
+    public async Task HandleAsync_PutsThePassagesOfADocumentNamedInTheQuestionFirst()
+    {
+        // Arrange: the reader names LOTO-001, and the fused retrieval prefers another document,
+        // which is what happened when the pump schedule came back for the lockout question.
+        var embeddingPort = Substitute.For<IEmbeddingPort>();
+        var vectorSearchPort = Substitute.For<IVectorSearchPort>();
+        var keywordSearchPort = Substitute.For<IKeywordSearchPort>();
+        var documentId = Guid.NewGuid();
+        var lotoDocumentId = Guid.NewGuid();
+        var lotoChunkId = Guid.NewGuid();
+        var otherChunkId = Guid.NewGuid();
+
+        embeddingPort.GenerateEmbeddingsAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<ReadOnlyMemory<float>[]>([new ReadOnlyMemory<float>([0.1f])]));
+        vectorSearchPort.SearchAsync(
+                Arg.Any<SearchQuery>(),
+                Arg.Any<ReadOnlyMemory<float>>(),
+                Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<RetrievedChunk>>(
+            [
+                new(otherChunkId, documentId, "Pump schedule overhaul", 0.5,
+                    Citation.Create(documentId, "PM-100 Pump Schedule", 7, "Overhaul"))
+            ]));
+        keywordSearchPort.SearchAsync(Arg.Any<SearchQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<RetrievedChunk>>(Array.Empty<RetrievedChunk>()));
+        keywordSearchPort.SearchWithinDocumentsAsync(
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<IReadOnlyCollection<Guid>>(),
+                Arg.Any<int>(),
+                Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<RetrievedChunk>>(
+            [
+                // A keyword rank, far below the relevance threshold: the passage is here because
+                // the reader named the document, not because of its score.
+                new(lotoChunkId, lotoDocumentId, "Six-step lockout sequence", 0.04,
+                    Citation.Create(lotoDocumentId, "LOTO-001 Plant Lockout Tagout Procedure", 6, "5. The Six-Step LOTO Sequence"))
+            ]));
+
+        var codeLookup = Substitute.For<ICorpusDocumentCodeLookup>();
+        codeLookup.FindByCodeAsync("LOTO-001", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<Guid>>([lotoDocumentId]));
+
+        var handler = new SearchDocumentsQueryHandler(
+            embeddingPort,
+            vectorSearchPort,
+            keywordSearchPort,
+            new ReciprocalRankFusionService(),
+            Microsoft.Extensions.Options.Options.Create(new AgenticOptions { MinRelevanceScore = 0.40 }),
+            KnownTags(),
+            KnownVocabulary(),
+            new DocumentCodeResolver(codeLookup));
+
+        // Act
+        var result = await handler.Handle(
+            new SearchDocumentsQuery(
+                "What steps and PPE does LOTO-001 require before I open a pump?"),
+            CancellationToken.None);
+
+        // Assert
+        Assert.False(result.IsRefusal);
+        Assert.Equal(lotoChunkId, result.Results[0].ChunkId);
+        Assert.Contains(result.Results, item => item.ChunkId == otherChunkId);
+        await keywordSearchPort.Received(1).SearchWithinDocumentsAsync(
+            Arg.Is<IReadOnlyList<string>>(terms => terms.Contains("loto") && terms.Contains("ppe")),
+            Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.SequenceEqual(new[] { lotoDocumentId })),
+            Arg.Any<int>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task HandleAsync_AnswersNormallyWhenTheNamedDocumentHasNoPassage()
+    {
+        // The reader names a document that does not cover the question: the boost contributes
+        // nothing and the answer comes from retrieval, not from a refusal.
+        var embeddingPort = Substitute.For<IEmbeddingPort>();
+        var vectorSearchPort = Substitute.For<IVectorSearchPort>();
+        var keywordSearchPort = Substitute.For<IKeywordSearchPort>();
+        var documentId = Guid.NewGuid();
+        var namedDocumentId = Guid.NewGuid();
+        var otherChunkId = Guid.NewGuid();
+
+        embeddingPort.GenerateEmbeddingsAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<ReadOnlyMemory<float>[]>([new ReadOnlyMemory<float>([0.1f])]));
+        vectorSearchPort.SearchAsync(
+                Arg.Any<SearchQuery>(),
+                Arg.Any<ReadOnlyMemory<float>>(),
+                Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<RetrievedChunk>>(
+            [
+                new(otherChunkId, documentId, "Torque table", 0.5,
+                    Citation.Create(documentId, "P-101 Manual", 4, "Torque"))
+            ]));
+        keywordSearchPort.SearchAsync(Arg.Any<SearchQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<RetrievedChunk>>(Array.Empty<RetrievedChunk>()));
+        keywordSearchPort.SearchWithinDocumentsAsync(
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<IReadOnlyCollection<Guid>>(),
+                Arg.Any<int>(),
+                Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<RetrievedChunk>>(Array.Empty<RetrievedChunk>()));
+
+        var codeLookup = Substitute.For<ICorpusDocumentCodeLookup>();
+        codeLookup.FindByCodeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<Guid>>([namedDocumentId]));
+
+        var handler = new SearchDocumentsQueryHandler(
+            embeddingPort,
+            vectorSearchPort,
+            keywordSearchPort,
+            new ReciprocalRankFusionService(),
+            Microsoft.Extensions.Options.Options.Create(new AgenticOptions { MinRelevanceScore = 0.40 }),
+            KnownTags(),
+            KnownVocabulary(),
+            new DocumentCodeResolver(codeLookup));
+
+        // Act
+        var result = await handler.Handle(
+            new SearchDocumentsQuery("What is the casing bolt torque, per PM-100?"),
+            CancellationToken.None);
+
+        // Assert
+        Assert.False(result.IsRefusal);
+        Assert.Equal(otherChunkId, result.Results[0].ChunkId);
     }
 
     private static RetrievedChunk CreateChunk() => new(
