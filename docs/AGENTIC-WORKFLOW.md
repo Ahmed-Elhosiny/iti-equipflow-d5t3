@@ -303,11 +303,19 @@ The system degrades gracefully on failure:
 
 | Failure Mode | Degradation Behavior |
 |--------------|---------------------|
-| **LLM Provider Unavailable** | Cascade to fallback tier (OpenAI → Ollama → Mock) |
+| **LLM Provider Unavailable** | Retried on the same provider for transient failures, then tried on the one configured fallback if there is one. No third tier exists. |
 | **Retrieval Outage** | Plain RAG with "retrieval degraded" warning |
 | **Schema Validation Failure** | One retry → structured refusal |
 | **Budget Exhausted** | HTTP 402 with actionable options |
 | **Timeout** | Cancel run, emit `AgentRunFailed`, return partial results if available |
+
+What the provider row means, because it used to say something else. The chain is a primary plus at
+most one fallback, resolved at startup from `Llm:DefaultProvider` and `Llm:FallbackProvider`. A
+provider named in configuration that cannot run stops startup with a message naming the setting,
+rather than being skipped. A transient failure is retried on the same provider with bounded backoff,
+and only then is the fallback tried. A mock in the fallback position cannot serve an answer: the ask
+endpoint refuses a mock completion with 503 rather than presenting canned text as a grounded one. The
+OpenAI → Ollama → Mock cascade this table used to describe was never built.
 
 ---
 
