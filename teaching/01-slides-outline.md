@@ -75,6 +75,12 @@ Before this, a fixed 500 character window cut the six-step lockout sequence into
 made the PPE paragraph compete with the steps for one of three slots. Ask what PPE you need before
 opening a pump and you got the PPE without the steps.
 
+**Say:** one plan now governs both paths. The manager upload used to run the chunker's default window
+over text whose line breaks had already been flattened, so an uploaded document had no sections at
+all. It now keeps its line breaks, is chunked by the same section rule, is cited by the page the
+extractor reports, and records the equipment and line the upload names on every chunk. Two paths with
+one plan cannot drift apart, and that is the only reason the rule survives the next change.
+
 **Say:** the first block of every seeded document is front matter: title, procedure code, revision,
 scope line, synthetic-sample disclaimer. It is not stored. It holds no answer, and because it
 repeats the document's own title it wins lexical matches it should not. It was the best-matching
@@ -246,9 +252,12 @@ usage. The hard cut-off returns a 402 with the remaining budget, the estimate an
 while any mandatory safety prerequisite is unmet, dispatch requires an approved work order, and
 dispatch is a Supervisor-only call.
 
-**Say:** known and open. Through `docker-compose.yml` the provider chain is Ollama then Mock, and a
-Mock completion is rejected with a 503, so the container stack has no working fallback. It is
-written down in section 10 of the evaluation report rather than hidden.
+**Say:** the container stack runs one provider and names no fallback. `Llm__FallbackProvider` is
+empty there, and the mock it used to name is disabled in that stack, so the factory threw before the
+chain's retry loop and a hiccup in Ollama came back as a 503 with no reason attached. Naming Ollama as
+Ollama's own fallback buys nothing, because the selection code drops a fallback that repeats the
+primary. One provider and a fast failure is the honest configuration. The lesson: a fallback that
+cannot answer is worse than none.
 
 **Do not** describe the agents as autonomous. Nothing in this system chooses a tool or a next step
 for itself.
