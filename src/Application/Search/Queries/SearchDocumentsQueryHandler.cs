@@ -32,6 +32,7 @@ public sealed class SearchDocumentsQueryHandler
     private readonly CorpusScopeGate _scopeGate;
     private readonly CorpusVocabularyGate _vocabularyGate;
     private readonly DocumentCodeResolver _codeResolver;
+    private readonly DocumentTitleResolver _titleResolver;
     private readonly double _relevanceThreshold;
 
     public SearchDocumentsQueryHandler(
@@ -43,6 +44,7 @@ public sealed class SearchDocumentsQueryHandler
         CorpusScopeGate scopeGate,
         CorpusVocabularyGate vocabularyGate,
         DocumentCodeResolver codeResolver,
+        DocumentTitleResolver titleResolver,
         IRerankerPort? rerankerPort = null)
     {
         _embeddingPort = embeddingPort;
@@ -53,7 +55,26 @@ public sealed class SearchDocumentsQueryHandler
         _scopeGate = scopeGate;
         _vocabularyGate = vocabularyGate;
         _codeResolver = codeResolver;
+        _titleResolver = titleResolver;
         _relevanceThreshold = options.Value.MinRelevanceScore;
+    }
+
+    /// <summary>
+    /// The documents the reader named: by a code ("LOTO-001") or by writing the question in a
+    /// document's own title words ("mechanical seal replacement procedure"). Both are instructions
+    /// about where to look, so both make their document lead.
+    /// </summary>
+    private async Task<IReadOnlyList<Guid>> ResolveNamedDocumentsAsync(
+        string? queryText,
+        CancellationToken cancellationToken)
+    {
+        var byCode = await _codeResolver.ResolveAsync(queryText, cancellationToken);
+        if (byCode.Count > 0)
+        {
+            return byCode;
+        }
+
+        return await _titleResolver.ResolveAsync(queryText, cancellationToken);
     }
 
     public async Task<SearchDocumentsQueryResult> Handle(
@@ -89,9 +110,7 @@ public sealed class SearchDocumentsQueryHandler
         // A document code the reader typed is an instruction about where to look, so that document
         // leads. Only a code that identifies exactly one document counts; an equipment tag names a
         // machine and spans several, so it is left to the equipment filter and to retrieval.
-        var namedDocumentIds = await _codeResolver.ResolveAsync(
-            request.QueryText,
-            cancellationToken);
+        var namedDocumentIds = await ResolveNamedDocumentsAsync(request.QueryText, cancellationToken);
 
         var query = SearchQuery.Create(request.QueryText, request.TopK, request.Filters);
         var embeddings = await _embeddingPort.GenerateEmbeddingsAsync(
