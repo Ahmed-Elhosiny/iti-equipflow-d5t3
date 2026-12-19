@@ -18,6 +18,33 @@ namespace EquipFlow.Infrastructure.Persistence;
 /// </remarks>
 public static class SeedChunkPlan
 {
+    /// <summary>
+    /// The chunk budget used for the seeded corpus: large enough that one markdown section is one
+    /// chunk. The 30 seed documents hold 263 sections between them, with a median of 877 characters,
+    /// a 95th percentile of 1365 and a longest of 2023, so every section fits whole. That makes the
+    /// retrieval unit the answer unit: the six-step lockout sequence comes back as a sequence rather
+    /// than as three fragments, and the PPE paragraph comes back with the steps instead of
+    /// competing with them for one of three slots.
+    /// </summary>
+    public const int SectionChunkSize = 2100;
+
+    public const int SectionOverlap = 100;
+
+    /// <summary>
+    /// Chunks a seed document at section granularity and drops the title page.
+    /// </summary>
+    public static IReadOnlyList<PlannedChunk> Plan(
+        ITextChunker chunker,
+        string body,
+        string documentTitle)
+    {
+        ArgumentNullException.ThrowIfNull(chunker);
+
+        return Build(
+            chunker.ChunkText(body, SectionChunkSize, SectionOverlap),
+            documentTitle);
+    }
+
     public static IReadOnlyList<PlannedChunk> Build(
         IReadOnlyList<ChunkResult> chunks,
         string documentTitle)
