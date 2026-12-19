@@ -15,7 +15,22 @@ public class UserBudget
     public Money ReservedAmount => _reservations.Aggregate(
         Money.FromDecimal(0),
         (total, reservation) => total + reservation.EstimatedCost);
-    public Money AvailableAmount => TotalLimit - ConsumedAmount - ReservedAmount;
+    /// <summary>
+    /// What is left to spend: the limit, less what has been consumed and what is currently reserved.
+    /// </summary>
+    /// <remarks>
+    /// Never negative. A manager can lower a limit below what a user has already spent, and before
+    /// this the subtraction threw on that state, so the refusal the product is built around surfaced
+    /// as a budget-store error instead of a refusal.
+    /// </remarks>
+    public Money AvailableAmount
+    {
+        get
+        {
+            var available = TotalLimit.Amount - ConsumedAmount.Amount - ReservedAmount.Amount;
+            return Money.FromDecimal(available < 0 ? 0 : available);
+        }
+    }
 
     // Required by EF Core for materialization from the database
     private UserBudget() { }
@@ -109,16 +124,34 @@ public class UserBudget
         var reservation = _reservations.FirstOrDefault(item => item.Id == reservationId)
             ?? throw new InvalidOperationException($"Budget reservation with id {reservationId} was not found.");
 
-        var availableForActual = TotalLimit - ConsumedAmount - (ReservedAmount - reservation.EstimatedCost);
-        var amountToCommit = actualCost > availableForActual ? availableForActual : actualCost;
-        if (amountToCommit.Amount < 0) amountToCommit = Money.FromDecimal(0);
+        // Arithmetic in decimals, not in Money: a limit that was lowered below what is already
+        // consumed makes this difference negative, and Money refuses to be negative.
+        var availableForActual = TotalLimit.Amount
+            - ConsumedAmount.Amount
+            - (ReservedAmount.Amount - reservation.EstimatedCost.Amount);
+        var amountToCommit = actualCost.Amount > availableForActual ? availableForActual : actualCost.Amount;
+        if (amountToCommit < 0) amountToCommit = 0;
 
         _reservations.Remove(reservation);
-        ConsumedAmount += amountToCommit;
+        ConsumedAmount += Money.FromDecimal(amountToCommit);
     }
 
     public void IncreaseLimit(Money amount)
     {
         TotalLimit += amount;
+    }
+
+    /// <summary>
+    /// Sets the limit to an absolute amount, in either direction.
+    /// </summary>
+    /// <remarks>
+    /// Lowering it below what has already been consumed is allowed: the spend already happened, and
+    /// the effect is that nothing more can be reserved until the limit is raised or the period
+    /// resets. Consumed spend is never rewritten by this, so the ledger still says what was spent.
+    /// </remarks>
+    /// <param name="limit">The new limit.</param>
+    public void SetLimit(Money limit)
+    {
+        TotalLimit = limit;
     }
 }

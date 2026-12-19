@@ -48,6 +48,20 @@ public static class CostGovernorEndpoints
             .WithName("ReviewBudgetRequest")
             .RequireAuthorization(policy => policy.RequireRole("Supervisor", "Manager"));
 
+        endpoints.MapPut("/api/budgets/{userId:guid}", SetUserBudget)
+            .WithName("SetUserBudget")
+            .WithSummary("Set a user's budget limit to an absolute amount (Manager/Supervisor only)")
+            .WithDescription(
+                "Sets the limit, creating the budget if the user has none. It may be set above or " +
+                "below what the user has already spent; setting it below makes the next ask refused " +
+                "with 402 until the limit is raised or the period resets. Consumed spend is not " +
+                "rewritten.")
+            .RequireAuthorization(policy => policy.RequireRole("Manager", "Supervisor"))
+            .Produces<UserBudgetDto>(StatusCodes.Status200OK)
+            .ProducesValidationProblem(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden);
+
         endpoints.MapGet("/api/budgets/increase-requests/pending", GetPendingBudgetRequests)
             .WithName("GetPendingBudgetRequests")
             .WithSummary("Get all pending budget increase requests (Supervisor/Manager only)")
@@ -152,6 +166,33 @@ public static class CostGovernorEndpoints
         return success ? TypedResults.Ok() : TypedResults.NotFound();
     }
 
+    /// <summary>
+    /// Sets a user's budget limit. The role rule is on the route; this validates the amount.
+    /// </summary>
+    private static async Task<IResult> SetUserBudget(
+        Guid userId,
+        SetUserBudgetRequest request,
+        ISender sender,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var budget = await sender.Send(
+                new SetUserBudgetCommand(userId, request.LimitAmount),
+                cancellationToken);
+
+            return budget is null ? TypedResults.NotFound() : TypedResults.Ok(budget);
+        }
+        catch (ArgumentException exception)
+        {
+            return TypedResults.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["limitAmount"] = [exception.Message]
+            });
+        }
+    }
+
+    private sealed record SetUserBudgetRequest(decimal LimitAmount);
     private sealed record RequestBudgetIncreaseRequest(decimal Amount, string Reason);
     private sealed record ReviewBudgetRequestRequest(bool IsApproved);
 }
