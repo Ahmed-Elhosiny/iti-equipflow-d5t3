@@ -92,7 +92,7 @@ The Docker stack in `docker-compose.yml` needs neither choice: it runs chat on t
 | LLM Provider Abstraction | ✅ Implemented | OpenAI + Ollama + Mock, streaming & tool-calling support |
 | Multi-Agent Workflow | ✅ Implemented | Symptom Matcher · Diagnostic Planner · Work Order Generator |
 | Observability & Attribution | ✅ Implemented | Genuine per-step cost/model attribution in event store (AGENT-DESIGN §8) |
-| Evaluation Harness | ✅ Implemented | Golden set (28 cases), retrieval & refusal metrics |
+| Evaluation Harness | ✅ Implemented | 42-case golden set run against the live API; results in `docs/EVALUATION.md` |
 | Docker & Seed | ✅ Implemented | One-command local runtime with baseline data |
 
 ---
@@ -126,14 +126,17 @@ The API is now running at `http://localhost:5000`.
 
 ## 🧪 Testing & Evaluation Harness
 
-EquipFlow includes a comprehensive evaluation harness to measure RAG quality, groundedness, and cost compliance against a curated golden test set (28 cases including adversarial and prompt injection).
+EquipFlow includes an evaluation harness that measures retrieval quality, groundedness and refusal correctness against a 42-case golden set: 34 answer cases and 8 refusal cases, including adversarial, ambiguous, out-of-corpus and prompt injection cases. It runs against a live API with real Postgres, pgvector and Ollama embeddings. The current numbers, including the failures, are in [`docs/EVALUATION.md`](docs/EVALUATION.md); how to run it is in [`eval/README.md`](eval/README.md).
 
 ```bash
 # Run all unit and integration tests
 dotnet test
 
-# Run the Evaluation Harness specifically (Retrieval Hit-Rate & Refusal Correctness)
+# Run the deterministic orchestration tests (wiring only, not retrieval quality)
 dotnet test tests/EquipFlow.WebApi.IntegrationTests --filter "EvaluationHarnessTests"
+
+# Run the real evaluation harness against the running stack (42 cases, real retrieval)
+dotnet run --project eval/EquipFlow.Eval -c Release
 
 # Run Cost Governor Compliance Tests
 dotnet test tests/EquipFlow.IntegrationTests --filter "CostGovernorEvalTests"
