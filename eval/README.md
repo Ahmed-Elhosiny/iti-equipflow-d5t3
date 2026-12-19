@@ -203,9 +203,10 @@ immediately if retrieval misses.
   the case expects. It is the only case that moved between the two runs of 19 December, with no
   product change between them, so read a per-case line as one draw and the aggregate as the
   measurement.
-- Two known product defects sit behind these numbers and are written up in `docs/EVALUATION.md`
-  section 10: the compose stack's fallback provider is the mock, so a compose deployment has no
-  working fallback, and the per-attempt model deadline covers `CompleteAsync` but not `StreamAsync`.
+- One known product defect sits behind these numbers and is written up in `docs/EVALUATION.md`
+  section 10: the per-attempt model deadline covers `CompleteAsync` but not `StreamAsync`. The
+  compose stack's fallback used to name the mock, which could not answer and threw before the
+  chain's retry loop; it now names no fallback at all, which is what a one-provider stack is.
 - One model, one corpus. `qwen2.5:7b-instruct` on 30 synthetic documents. Nothing here separates model
   quality from pipeline quality, and nothing here predicts a real document library.
 - Latency is single-run wall clock with no warm-up control. Compare like with like.

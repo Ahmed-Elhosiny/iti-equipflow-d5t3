@@ -492,7 +492,7 @@ CREATE INDEX idx_agent_events_timestamp ON agent_events(timestamp);
 | **Documentation** | BRD, SDD, Security, Eval | ✅ 80% complete | ⚠️ In Progress |
 | **Chunking parity** | The same document chunks the same way whether it is seeded or uploaded | ⚠️ Seeded documents use `SeedChunkPlan` at 2,100 characters so one section is one chunk; uploads through `IngestDocumentCommandHandler` use the chunker default of 500 characters with 50 overlap | ⚠️ In Progress |
 | **Production threshold measured** | The golden set run at the production `MinRelevanceScore` of 0.60 | ⚠️ Every recorded run used the Development value of 0.40, where a single-retriever passage can clear the floor; no 0.60 run exists | ⚠️ In Progress |
-| **Working fallback through compose** | A real fallback provider behind Ollama in the container stack | ⚠️ `docker-compose.yml` sets `Llm__FallbackProvider` to `Mock`, whose completion the ask endpoint refuses with 503; the fallback is only real when it is a configured real provider | ⚠️ In Progress |
+| **Working fallback through compose** | A real fallback provider behind Ollama in the container stack | ⚠️ `docker-compose.yml` names no fallback: the stack runs one provider, and the mock it used to name is disabled there, so the factory threw before the chain's retry loop. A real fallback needs a second provider that can answer | ⚠️ Open, not on the demo path |
 | **Streaming call deadline** | The per-attempt deadline covers every model call | ⚠️ It wraps `CompleteAsync` only; `StreamAsync` has no deadline. Nothing calls it today, so the defect is latent | 🔜 Deferred |
 
 ---
