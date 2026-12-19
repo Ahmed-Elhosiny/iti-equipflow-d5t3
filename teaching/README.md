@@ -54,38 +54,44 @@ CI anyway. Run it by hand.
    It prints a per-case table and the aggregates, and writes `eval/eval-results.json`.
 
 Timings, from `eval/README.md` and the measured runs: one case takes seconds, `--retrieval-only` over
-the full set about two minutes, and a full 46 case run 321.7 seconds on the machine that produced the
+the full set about two minutes, and a full 46 case run 305.4 seconds on the machine that produced the
 numbers below, with 15 to 40 minutes as the range for a slower CPU-only laptop.
 
 ## The numbers this pack uses
 
-All of them come from one run on 19 December 2026 against commit `c94b686`, recorded in
-`eval/results/2026-12-19.json` and reported in `docs/EVALUATION.md`. If the pack and those two files
+All of them come from one run on 19 December 2026 against commit `bc3a078`, recorded in
+`eval/results/2026-12-19-gm041-fix.json` and reported in `docs/EVALUATION.md`. If the pack and those two files
 ever disagree, the files are right.
 
 | Metric | Result |
 |---|---|
 | Cases | 46: 37 expect an answer, 9 expect a refusal |
 | Retrieval hit rate | 37 / 37 |
-| Citation hit | 37 / 37 |
-| Groundedness | 33 / 37 |
+| Citation hit | 36 / 37 |
+| Groundedness | 32 / 37 |
 | Required facts present | 33 / 37 |
 | No unsupported numbers | 37 / 37 |
-| Refusal correctness | 8 / 9 |
-| Wall clock, full run | 321.7 s |
-| Chat latency | mean 6,723 ms, p50 1,080 ms, p95 40,587 ms |
-| Search latency | mean 267 ms, p95 367 ms |
+| Refusal correctness | 7 / 9 |
+| Wall clock, full run | 305.4 s |
+| Chat latency | mean 6,471 ms, p50 1,202 ms, p95 45,079 ms |
+| Search latency | mean 163 ms, p95 311 ms |
 | Corpus | 30 documents, 263 sections, median 877 characters, longest 2,023 |
 | Chat model | `qwen2.5:7b-instruct` on Ollama, behind a proxy |
 | Embedding model | `mxbai-embed-large` |
 | `MinRelevanceScore` in the measured run | 0.40 (the Development value; `appsettings.json` sets 0.60) |
 
 State the last row out loud whenever you quote the others. The run measured the Development
-configuration, so 37 of 37 is a Development number, and the same 46 cases at 0.60 have not been run.
+configuration, so the retrieval and citation rows are Development numbers, and the same 46 cases at
+0.60 have not been run.
 
 What the numbers do not cover, in the evaluation report's own words: one corpus, one model behind a
-proxy, one run with no repeat, deterministic checks only, and a golden set written against this
-corpus. A single case flipping moves groundedness by nearly three points.
+proxy, two runs that are not a distribution, deterministic checks only, and a golden set written
+against this corpus.
+
+A single case flipping moves groundedness by nearly three points, and that is not hypothetical: the
+two runs of 19 December ran on the same code and differ by one case, GM-034, which cited two documents
+in the first and one in the second with the same answer both times. Quote the aggregate, name the case
+when it moves, and never present a single case line as a measurement.
 
 ## What is deliberately not in this pack
 
@@ -105,9 +111,10 @@ corpus. A single case flipping moves groundedness by nearly three points.
   slow steps, and neither is worth demonstrating.
 - Run exercise 1 once yourself. If the model refuses or the citations come back empty, the stack is
   not ready and the session will be about your laptop.
-- Open `docs/EVALUATION.md` and `eval/results/2026-12-19.json` in two tabs. Every number in the
+- Open `docs/EVALUATION.md` and `eval/results/2026-12-19-gm041-fix.json` in two tabs. Every number in the
   session is in one of them, and being able to show the row is worth more than the number.
-- Know the two honest failures before someone finds them: refusal correctness is 8 of 9 (GM-039), and
-  the container stack has no working fallback (section 10). Say both before the room does.
+- Know the honest failures before someone finds them: refusal correctness is 7 of 9 (GM-039 and
+  GM-041), one answer case cites the wrong document (GM-034), and the container stack has no working
+  fallback (section 10). Say all of it before the room does.
 - Watch the rate limit if you demo live: `/api/chat/ask` allows 10 requests a minute, so a curious
   room can produce a 429 that looks like a bug.
