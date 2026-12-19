@@ -86,7 +86,13 @@ public static class ChatEndpoints
                 new SearchDocumentsQuery(request.Question),
                 cancellationToken);
 
-            if (HasPassages(searchResult) is false)
+            // A follow-up question may be retried with the previous question's words when nothing
+            // scored high enough. An out-of-corpus question must not be: retrying "how to bake a
+            // cake" as "<previous question> how to bake a cake" passes the vocabulary gate on the
+            // previous question's words, and the answer to that question gets quoted as the answer
+            // to this one.
+            if (HasPassages(searchResult) is false
+                && searchResult.Kind != RefusalKind.OutOfCorpus)
             {
                 var previousQuestion = conversation?.Messages
                     .Where(message => string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase))

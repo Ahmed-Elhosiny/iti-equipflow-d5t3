@@ -21,6 +21,7 @@ public sealed class SearchDocumentsQueryHandler
     private readonly ReciprocalRankFusionService _fusionService;
     private readonly IRerankerPort? _rerankerPort;
     private readonly CorpusScopeGate _scopeGate;
+    private readonly CorpusVocabularyGate _vocabularyGate;
     private readonly double _relevanceThreshold;
 
     public SearchDocumentsQueryHandler(
@@ -30,6 +31,7 @@ public sealed class SearchDocumentsQueryHandler
         ReciprocalRankFusionService fusionService,
         IOptions<AgenticOptions> options,
         CorpusScopeGate scopeGate,
+        CorpusVocabularyGate vocabularyGate,
         IRerankerPort? rerankerPort = null)
     {
         _embeddingPort = embeddingPort;
@@ -38,6 +40,7 @@ public sealed class SearchDocumentsQueryHandler
         _fusionService = fusionService;
         _rerankerPort = rerankerPort;
         _scopeGate = scopeGate;
+        _vocabularyGate = vocabularyGate;
         _relevanceThreshold = options.Value.MinRelevanceScore;
     }
 
@@ -52,7 +55,23 @@ public sealed class SearchDocumentsQueryHandler
             cancellationToken);
         if (absentEquipment is not null)
         {
-            return SearchDocumentsQueryResult.Refused(CorpusScopeGate.RefusalReason(absentEquipment));
+            return SearchDocumentsQueryResult.Refused(
+                CorpusScopeGate.RefusalReason(absentEquipment),
+                RefusalKind.AbsentEquipment);
+        }
+
+        // The second half of the same check: a question that shares no content word with the plant
+        // documents is not a question this corpus can answer, and no relevance score can say so.
+        // A passage found by one retriever scores 0.5 whatever its similarity, so without this the
+        // nearest page on any topic clears a 0.40 threshold and gets quoted.
+        var outOfCorpusTerms = await _vocabularyGate.FindOutOfCorpusQuestionAsync(
+            request.QueryText,
+            cancellationToken);
+        if (outOfCorpusTerms is not null)
+        {
+            return SearchDocumentsQueryResult.Refused(
+                CorpusVocabularyGate.RefusalReason(outOfCorpusTerms),
+                RefusalKind.OutOfCorpus);
         }
 
         var query = SearchQuery.Create(request.QueryText, request.TopK, request.Filters);

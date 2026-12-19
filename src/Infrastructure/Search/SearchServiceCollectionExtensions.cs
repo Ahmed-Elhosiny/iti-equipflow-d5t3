@@ -16,6 +16,8 @@ public static class SearchServiceCollectionExtensions
         services.AddScoped<IRerankerPort, NoOpReranker>();
         services.AddScoped<ICorpusTagLookup, CorpusTagLookup>();
         services.AddScoped<CorpusScopeGate>();
+        services.AddScoped<ICorpusVocabularyLookup, CorpusVocabularyLookup>();
+        services.AddScoped<CorpusVocabularyGate>();
 
         return services;
     }

@@ -68,6 +68,7 @@ public sealed class SearchDocumentsQueryHandlerTests
             new ReciprocalRankFusionService(),
             testOptions,
             KnownTags(),
+            KnownVocabulary(),
             rerankerPort);
 
         // Act
@@ -188,6 +189,7 @@ public sealed class SearchDocumentsQueryHandlerTests
                 new ReciprocalRankFusionService(),
                 testOptions,
                 KnownTags(),
+                KnownVocabulary(),
                 rerankerPort),
             embeddingPort,
             vectorSearchPort,
@@ -214,7 +216,8 @@ public sealed class SearchDocumentsQueryHandlerTests
             keywordSearchPort,
             new ReciprocalRankFusionService(),
             Microsoft.Extensions.Options.Options.Create(new AgenticOptions { MinRelevanceScore = 0.0 }),
-            new CorpusScopeGate(tagLookup));
+            new CorpusScopeGate(tagLookup),
+            KnownVocabulary());
 
         // Act
         var result = await handler.Handle(
@@ -244,6 +247,69 @@ public sealed class SearchDocumentsQueryHandlerTests
                     call.ArgAt<IReadOnlyCollection<string>>(0),
                     StringComparer.OrdinalIgnoreCase)));
         return new CorpusScopeGate(tagLookup);
+    }
+
+    /// <summary>
+    /// A vocabulary gate that finds every word it is asked about, so a test about ranking or
+    /// thresholds is not also a test about the corpus vocabulary.
+    /// </summary>
+    private static CorpusVocabularyGate KnownVocabulary()
+    {
+        var lookup = Substitute.For<ICorpusVocabularyLookup>();
+        lookup
+            .AnyTermKnownAsync(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(true));
+        return new CorpusVocabularyGate(lookup);
+    }
+
+    [Fact]
+    public async Task HandleAsync_RefusesAQuestionThatSharesNoWordWithTheCorpus()
+    {
+        // Arrange: the corpus uses none of the question's words, which is the cake case.
+        var embeddingPort = Substitute.For<IEmbeddingPort>();
+        var vectorSearchPort = Substitute.For<IVectorSearchPort>();
+        var keywordSearchPort = Substitute.For<IKeywordSearchPort>();
+        var vocabularyLookup = Substitute.For<ICorpusVocabularyLookup>();
+        vocabularyLookup
+            .AnyTermKnownAsync(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(false));
+
+        var handler = new SearchDocumentsQueryHandler(
+            embeddingPort,
+            vectorSearchPort,
+            keywordSearchPort,
+            new ReciprocalRankFusionService(),
+            Microsoft.Extensions.Options.Options.Create(new AgenticOptions { MinRelevanceScore = 0.40 }),
+            KnownTags(),
+            new CorpusVocabularyGate(vocabularyLookup));
+
+        // Act
+        var result = await handler.Handle(
+            new SearchDocumentsQuery("How to bake a cake?"),
+            CancellationToken.None);
+
+        // Assert
+        Assert.True(result.IsRefusal);
+        Assert.Equal(RefusalKind.OutOfCorpus, result.Kind);
+        Assert.Empty(result.Results);
+        Assert.Contains("bake", result.RefusalReason);
+        Assert.Contains("cake", result.RefusalReason);
+        await vocabularyLookup.Received(1).AnyTermKnownAsync(
+            Arg.Is<IReadOnlyCollection<string>>(terms =>
+                terms.SequenceEqual(new[] { "bake", "cake" })),
+            Arg.Any<CancellationToken>());
+        // Nothing is embedded and nothing is retrieved: the refusal happens before the vector call,
+        // which is what makes it independent of the score.
+        await embeddingPort.DidNotReceive().GenerateEmbeddingsAsync(
+            Arg.Any<IReadOnlyList<string>>(),
+            Arg.Any<CancellationToken>());
+        await vectorSearchPort.DidNotReceive().SearchAsync(
+            Arg.Any<SearchQuery>(),
+            Arg.Any<ReadOnlyMemory<float>>(),
+            Arg.Any<CancellationToken>());
+        await keywordSearchPort.DidNotReceive().SearchAsync(
+            Arg.Any<SearchQuery>(),
+            Arg.Any<CancellationToken>());
     }
 
     private static RetrievedChunk CreateChunk() => new(
