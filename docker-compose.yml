@@ -77,14 +77,18 @@ services:
       ConnectionStrings__DefaultConnection: Host=db;Port=5432;Database=equipflow;Username=equipflow;Password=equipflow_password
       # LLM: one root, Llm:. BaseUrl must be the service name, not localhost.
       Llm__DefaultProvider: Ollama
-      Llm__FallbackProvider: Mock
+      # No fallback. This stack runs one provider, Ollama, and a fallback that cannot answer is
+      # worse than none: it used to be Mock here, which is disabled in this stack, so the provider
+      # factory threw before the chain's own retry loop and a hiccup in Ollama came back as a 503
+      # with nothing said about why. A real fallback needs a second provider that can really answer
+      # (a hosted key, or a second endpoint); until this stack has one, saying so plainly is better
+      # than a name that cannot serve.
+      Llm__FallbackProvider: ""
       Llm__Ollama__BaseUrl: http://ollama:11434
       Llm__Ollama__Model: qwen2.5:7b-instruct
       Llm__Ollama__EmbeddingModel: mxbai-embed-large
       # The key stays empty: the primary provider here is Ollama, which is what the container
-      # runs on, so no hosted key is needed and nothing is substituted at startup. The Mock
-      # fallback above only answers when Llm__Mock__Enabled is true, which it is not: with
-      # Ollama down, requests fail rather than being answered with canned text.
+      # runs on, so no hosted key is needed and nothing is substituted at startup.
       Llm__OpenAI__ApiKey: ""
       # CORS: the Angular dev server, plus your deployed origin once you have one.
       Cors__AllowedOrigins__0: http://localhost:4200
