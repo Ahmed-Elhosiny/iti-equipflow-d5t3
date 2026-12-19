@@ -1,3 +1,4 @@
+using EquipFlow.Application.Features.Documents.Chunking;
 using EquipFlow.Application.Ports;
 
 namespace EquipFlow.Infrastructure.Persistence;
@@ -15,24 +16,30 @@ namespace EquipFlow.Infrastructure.Persistence;
 /// Page numbers are computed before the front matter is dropped, because the title page still
 /// exists as page 1 and every citation already in the corpus and in the evaluation set counts from
 /// it. Dropping the chunk must not renumber the pages behind it.
+///
+/// A seed file has no pages of its own, so its page numbers are the section sequence: a new page
+/// starts where a new section starts. That is the seed corpus's convention and it is measured, so it
+/// stays here rather than moving into the shared plan. The budget, the section rule and the
+/// title-page rule come from <see cref="DocumentChunkPlan"/>, which the upload path uses too.
 /// </remarks>
 public static class SeedChunkPlan
 {
     /// <summary>
     /// The chunk budget used for the seeded corpus: large enough that one markdown section is one
-    /// chunk. The 30 seed documents hold 263 sections between them, with a median of 877 characters,
-    /// a 95th percentile of 1365 and a longest of 2023, so every section fits whole. That makes the
-    /// retrieval unit the answer unit: the six-step lockout sequence comes back as a sequence rather
-    /// than as three fragments, and the PPE paragraph comes back with the steps instead of
-    /// competing with them for one of three slots.
+    /// chunk. See <see cref="DocumentChunkPlan.SectionChunkSize"/>.
     /// </summary>
-    public const int SectionChunkSize = 2100;
+    public const int SectionChunkSize = DocumentChunkPlan.SectionChunkSize;
 
-    public const int SectionOverlap = 100;
+    /// <summary>The overlap used when a seeded section does not fit in one chunk.</summary>
+    public const int SectionOverlap = DocumentChunkPlan.SectionOverlap;
 
     /// <summary>
     /// Chunks a seed document at section granularity and drops the title page.
     /// </summary>
+    /// <param name="chunker">The chunker that splits text into sections.</param>
+    /// <param name="body">The seed document's body.</param>
+    /// <param name="documentTitle">The seed document's title.</param>
+    /// <returns>The chunks to store, with the page each one is cited as.</returns>
     public static IReadOnlyList<PlannedChunk> Plan(
         ITextChunker chunker,
         string body,
@@ -45,6 +52,12 @@ public static class SeedChunkPlan
             documentTitle);
     }
 
+    /// <summary>
+    /// Applies the seed corpus's page numbering to already-chunked text.
+    /// </summary>
+    /// <param name="chunks">The chunks, in document order.</param>
+    /// <param name="documentTitle">The seed document's title.</param>
+    /// <returns>The chunks to store, with the page each one is cited as.</returns>
     public static IReadOnlyList<PlannedChunk> Build(
         IReadOnlyList<ChunkResult> chunks,
         string documentTitle)
@@ -55,9 +68,8 @@ public static class SeedChunkPlan
         var pageNumber = 1;
         string? previousSection = null;
 
-        for (var index = 0; index < chunks.Count; index++)
+        foreach (var chunk in chunks)
         {
-            var chunk = chunks[index];
             var section = chunk.Section ?? "General";
 
             if (previousSection is not null
@@ -76,7 +88,7 @@ public static class SeedChunkPlan
                 continue;
             }
 
-            planned.Add(new PlannedChunk(chunk, pageNumber));
+            planned.Add(new PlannedChunk(chunk, pageNumber, DocumentChunkPlan.TokenCount(chunk.Text)));
         }
 
         return planned;
@@ -85,12 +97,9 @@ public static class SeedChunkPlan
     /// <summary>
     /// The front-matter block is the one whose section is the document's own title.
     /// </summary>
+    /// <param name="chunk">The chunk to test.</param>
+    /// <param name="documentTitle">The seed document's title.</param>
+    /// <returns>True when the chunk belongs to the title page.</returns>
     public static bool IsFrontMatter(ChunkResult chunk, string documentTitle) =>
-        !string.IsNullOrWhiteSpace(chunk.Section)
-        && string.Equals(chunk.Section.Trim(), documentTitle.Trim(), StringComparison.OrdinalIgnoreCase);
+        DocumentChunkPlan.IsFrontMatter(chunk, documentTitle);
 }
-
-/// <summary>
-/// A chunk that will be stored, with the page it is cited as.
-/// </summary>
-public sealed record PlannedChunk(ChunkResult Chunk, int PageNumber);
