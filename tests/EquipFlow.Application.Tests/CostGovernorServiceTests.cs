@@ -185,6 +185,60 @@ public sealed class CostGovernorServiceTests
         Assert.False(reconciled);
     }
 
+    [Fact]
+    public async Task EstimateAndReserveAsync_WhenTheLimitWasLoweredBelowTheSpend_RefusesTheNextAsk()
+    {
+        var userId = Guid.NewGuid();
+        var budget = new UserBudget(userId, Money.FromDecimal(100m));
+        var repository = new FakeUserBudgetRepository(budget);
+        var service = CreateService(repository, new FakeModelRouter(null));
+
+        var first = await service.EstimateAndReserveAsync(userId.ToString(), 1000, "gpt-4o-mini");
+        Assert.Equal(CostGovernorStatus.Reserved, first.Status);
+        Assert.True(await service.ReconcileAsync(
+            userId.ToString(),
+            first.ReservationId!.Value.ToString(),
+            BudgetTokenUsage.FromActual(1000, 0),
+            "gpt-4o-mini"));
+
+        // A manager sets the limit below what has already been spent. The refusal the product is
+        // built around has to come back as a refusal, not as a budget-store error.
+        budget.SetLimit(Money.FromDecimal(0.00001m));
+
+        var next = await service.EstimateAndReserveAsync(userId.ToString(), 1000, "gpt-4o-mini");
+
+        Assert.Equal(CostGovernorStatus.Blocked, next.Status);
+        Assert.Equal(0m, budget.AvailableAmount.Amount);
+    }
+
+    [Fact]
+    public async Task ReconcileAsync_WhenTheLimitWasLoweredDuringTheAnswer_CapsTheCommitInsteadOfFailing()
+    {
+        var userId = Guid.NewGuid();
+        var budget = new UserBudget(userId, Money.FromDecimal(100m));
+        var repository = new FakeUserBudgetRepository(budget);
+        var service = CreateService(repository, new FakeModelRouter(null));
+
+        var inFlight = await service.EstimateAndReserveAsync(userId.ToString(), 1000, "gpt-4o-mini");
+        Assert.Equal(CostGovernorStatus.Reserved, inFlight.Status);
+
+        // The limit drops below what the reservation is about to commit, while the answer is in
+        // flight. The answer already exists, so the commit is capped rather than turned into a 503.
+        budget.SetLimit(Money.FromDecimal(0.000001m));
+
+        var reconciled = await service.ReconcileAsync(
+            userId.ToString(),
+            inFlight.ReservationId!.Value.ToString(),
+            BudgetTokenUsage.FromActual(1000, 0),
+            "gpt-4o-mini");
+
+        Assert.True(reconciled);
+        // Capped at what is left, which is the whole of the lowered limit, and nothing is reserved.
+        Assert.Equal(0.000001m, budget.ConsumedAmount.Amount);
+        Assert.Equal(0m, budget.AvailableAmount.Amount);
+        Assert.Empty(budget.Reservations);
+    }
+
     private static CostGovernorService CreateService(
         IUserBudgetRepository repository,
         IModelRouter router,
