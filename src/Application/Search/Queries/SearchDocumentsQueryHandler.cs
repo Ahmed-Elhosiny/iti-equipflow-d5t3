@@ -16,17 +16,22 @@ public sealed class SearchDocumentsQueryHandler
         "No sufficiently relevant documents found for the given query.";
 
     /// <summary>
-    /// How many sections the named document contributes ahead of everything else. Five, because a
-    /// question can need two sections of one document and the pass can only offer what it finds:
-    /// "What steps and PPE does LOTO-001 require before I open a pump?" needs section 4 (PPE) and
-    /// section 5 (the six steps), and four of that document's ten sections match any of the
-    /// question's words. A cap of three would have been a coin toss between them.
+    /// How many result slots the rest of the corpus keeps when a document is named. Two, so a
+    /// question that names a document still sees what the other documents say.
     /// </summary>
-    private const int MaxNamedDocumentPassages = 5;
+    private const int SlotsReservedForOtherDocuments = 2;
+
+    /// <summary>
+    /// The most characters the named document may add to the context. Six sections of this corpus
+    /// run to at most X characters, and this ceiling keeps a long document from crowding out the
+    /// answer. See the report for the measured worst case.
+    /// </summary>
+    private const int NamedDocumentCharacterBudget = 10000;
 
     private readonly IEmbeddingPort _embeddingPort;
     private readonly IVectorSearchPort _vectorSearchPort;
     private readonly IKeywordSearchPort _keywordSearchPort;
+    private readonly IDocumentSectionReader _sectionReader;
     private readonly ReciprocalRankFusionService _fusionService;
     private readonly IRerankerPort? _rerankerPort;
     private readonly CorpusScopeGate _scopeGate;
@@ -39,6 +44,7 @@ public sealed class SearchDocumentsQueryHandler
         IEmbeddingPort embeddingPort,
         IVectorSearchPort vectorSearchPort,
         IKeywordSearchPort keywordSearchPort,
+        IDocumentSectionReader sectionReader,
         ReciprocalRankFusionService fusionService,
         IOptions<AgenticOptions> options,
         CorpusScopeGate scopeGate,
@@ -50,6 +56,7 @@ public sealed class SearchDocumentsQueryHandler
         _embeddingPort = embeddingPort;
         _vectorSearchPort = vectorSearchPort;
         _keywordSearchPort = keywordSearchPort;
+        _sectionReader = sectionReader;
         _fusionService = fusionService;
         _rerankerPort = rerankerPort;
         _scopeGate = scopeGate;
@@ -151,30 +158,32 @@ public sealed class SearchDocumentsQueryHandler
         var leading = new List<RetrievedChunk>();
         if (namedDocumentIds.Count > 0)
         {
-            var terms = ContentTermExtractor.Extract(request.QueryText);
-            foreach (var documentId in namedDocumentIds)
+            // The named document's sections, in the order they are written. Not ranked: a
+            // procedure read out of order is not a procedure, and ranking by how many of the
+            // question's words a section contains put the two sections that hold the seal
+            // procedure's setting dimension and gland torque last of twelve, because every section
+            // of that document contains the word "seal".
+            var sectionBudget = Math.Max(3, request.TopK - SlotsReservedForOtherDocuments);
+            var sections = await _sectionReader.ListSectionsAsync(
+                namedDocumentIds,
+                sectionBudget,
+                cancellationToken);
+
+            var characters = 0;
+            foreach (var section in sections)
             {
-                var within = await _keywordSearchPort.SearchWithinDocumentsAsync(
-                    terms,
-                    new[] { documentId },
-                    MaxNamedDocumentPassages,
-                    cancellationToken);
-
-                foreach (var chunk in within)
+                if (leading.Count >= sectionBudget
+                    || characters + section.Content.Length > NamedDocumentCharacterBudget)
                 {
-                    if (leading.Any(existing => existing.ChunkId == chunk.ChunkId))
-                    {
-                        continue;
-                    }
-
-                    // A passage the fused retrieval already found keeps its fused score; the score
-                    // on screen stays the number retrieval actually produced.
-                    var fused = candidates.FirstOrDefault(candidate => candidate.ChunkId == chunk.ChunkId);
-                    leading.Add(fused ?? chunk);
+                    break;
                 }
-            }
 
-            leading = leading.Take(MaxNamedDocumentPassages).ToList();
+                // A passage the fused retrieval already found keeps its fused score; a section read
+                // here carries no score at all, because nothing measured its relevance.
+                var fused = candidates.FirstOrDefault(candidate => candidate.ChunkId == section.ChunkId);
+                leading.Add(fused ?? section);
+                characters += section.Content.Length;
+            }
         }
 
         var leadingIds = leading.Select(chunk => chunk.ChunkId).ToHashSet();
