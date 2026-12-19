@@ -2,7 +2,7 @@ namespace EquipFlow.Application.Ports;
 
 public interface IDocumentExtractor
 {
-    Task<string> ExtractTextAsync(
+    Task<ExtractedDocument> ExtractAsync(
         Stream fileStream,
         string fileName,
         CancellationToken cancellationToken);
