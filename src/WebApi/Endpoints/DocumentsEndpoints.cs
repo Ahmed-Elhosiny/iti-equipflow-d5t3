@@ -90,6 +90,8 @@ public static class DocumentsEndpoints
         [FromForm] string? section,
         [FromForm] string? version,
         [FromForm] string? format,
+        [FromForm] string? equipmentId,
+        [FromForm] string? productionLine,
         ISender sender,
         CancellationToken cancellationToken)
     {
@@ -119,7 +121,9 @@ public static class DocumentsEndpoints
                         section ?? string.Empty,
                         null,
                         version ?? string.Empty,
-                        format ?? string.Empty)
+                        format ?? string.Empty),
+                    EquipmentId = equipmentId,
+                    ProductionLine = productionLine
                 },
                 cancellationToken);
 
