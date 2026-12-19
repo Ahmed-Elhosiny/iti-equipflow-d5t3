@@ -1,7 +1,7 @@
 # EquipFlow evaluation harness
 
 This directory measures the EquipFlow retrieval and grounded-answer pipeline against a golden set of
-42 cases. It runs against a live API with real Postgres, real pgvector and real Ollama embeddings,
+46 cases. It runs against a live API with real Postgres, real pgvector and real Ollama embeddings,
 because an evaluation that stubs the retrievers measures the stub. The existing
 `tests/EquipFlow.WebApi.IntegrationTests/Evaluation/EvaluationHarnessTests.cs` replaces the embedding
 port with a deterministic vector, the vector search with an empty list and the keyword search with a
@@ -50,10 +50,14 @@ Run `-- --help` for the full option list.
 
 ## How long it takes
 
-Estimates, not measurements: the harness prints the real numbers when it runs. A full run makes 42
-retrieval calls and up to 42 generation calls of at most 512 tokens each. On CPU-only Ollama that is
-roughly 15 to 40 minutes. With a GPU, or on Apple Silicon, expect 5 to 10 minutes. `--retrieval-only`
+The measured runs are in `eval/results/`: 269.7 seconds for 42 cases on 16 December and 321.7 seconds
+for 46 cases on 19 December, both against a local Ollama on the same machine. Treat 15 to 40 minutes as
+the range for a slower CPU-only setup and 5 to 10 minutes for a GPU or Apple Silicon; `--retrieval-only`
 takes about 2 minutes, almost all of it embedding calls.
+
+A full run makes 46 retrieval calls and up to 46 generation calls. Each answer is budgeted at 1,200
+tokens, and an answer that runs out of budget is retried once at double, so a case that hits the limit
+costs two generation calls rather than one.
 
 The harness paces itself to 9 chat requests per minute because `/api/chat/ask` carries a fixed window
 limiter of 10 per minute. If you raise that limiter in `Program.cs`, pass `--chat-per-minute` to match,
@@ -68,7 +72,7 @@ deterministic, so the number moves when the product moves and not when a judge c
 
 | Metric | Definition |
 | --- | --- |
-| **Retrieval hit rate** | Of the cases that expect an answer, the share where at least one named expected source (document title, and section when the case names one) appeared among the retrieved passages. |
+| **Retrieval hit rate** | Of the cases that expect an answer, the share where at least one named expected source appeared among the retrieved passages. A source counts only when a single returned passage carries both the expected document title and, when the case names one, the expected section. It is not a top-1 measure: any passage in the returned set counts, and page is not compared. |
 | **Groundedness** | Of the cases that produced an answer, the share that passed all three of: cited an expected document; introduced no number that is absent from the retrieved passages and the question; contained every fact the case requires. |
 | **Citation hit** | The answer's `citations` include an expected document title. The endpoint derives citations from the model's `Sources:` line, so a model that will not emit that line scores zero here even when its prose is right. That is a real product behaviour, not a harness artefact. |
 | **No unsupported numbers** | Every number in the answer also appears in a retrieved passage or in the question. Numbers are the cheapest hallucination to detect in maintenance text: a torque, a limit or a temperature that is not in the passages is fabricated. |
@@ -93,24 +97,33 @@ same document.
 - **Refusal correctness low.** Either the model complies with something it should refuse, or it refuses
   when the corpus does answer. The second shows up as answer cases with a refusal answer.
 
-## Why the questions read like a technician typing, not like a chatbot
+## How the questions are phrased, and why it still matters
 
-Two properties of the current pipeline make this deliberate, and both are worth knowing:
+39 of the 46 cases are written in the terse register a technician types into a search box, and 7 are
+full sentences, including the four behind the Ask page suggestion buttons. The split is historical: the
+terse register was necessary when every case had to survive a keyword search that ANDed every word of
+the question against a 500 character chunk, before the seeding moved to whole sections, and the
+conversational cases were added afterwards to check that the pipeline had stopped needing it. All four
+suggestion-button cases pass, which is the useful part of that comparison.
 
-1. **The keyword retriever ANDs every word.** `PostgresKeywordSearchAdapter` calls
-   `websearch_to_tsquery('simple', ...)`, and the `simple` configuration has no stopword list, so
-   "what", "should" and "the" become required terms. A question phrased as a full sentence therefore
-   needs every filler word to appear inside one 500 character chunk.
-2. **The relevance threshold needs both retrievers to agree.** `MinRelevanceScore` is 0.60 against a
-   reciprocal-rank-fusion score normalised so that a chunk ranked first in both lists scores 1.0. A
-   chunk found by only one retriever tops out at 0.5 and is filtered out, so a document that only the
-   vector search likes can never be cited.
+Three properties of the current pipeline decide which register works:
 
-Together those two mean a conversational question refuses far more often than a terse one. The golden
-set is written in the terse register on purpose, and each case records its `phrasing` so the summary can
-report hit rate by phrasing. If a conversational case refuses where a terse one hits, that is the
-pipeline's behaviour showing through, and the fix belongs in the retriever (an `english` configuration
-with stopwords, or OR semantics) rather than in the question.
+1. **The keyword retriever still ANDs, but it stems and drops stopwords.** The whole-question search
+   runs `websearch_to_tsquery('english', ...)`, so "what", "should" and "the" are removed and
+   "replace" matches "replacement", but every remaining term must appear in the same chunk. A full
+   sentence therefore still needs its content words together, which is why the conversational cases
+   name the document they are about.
+2. **A named document is read in document order.** When a question names a document, by code or by
+   covering at least 80 percent of the content words of a title, that document's sections are taken in
+   the order they are written, up to `TopK - 2` sections and a 10,000 character ceiling, without a
+   relevance score. That is what lets "How do I replace the mechanical seal on P-101?" return the
+   removal and installation sections instead of whichever five sections mention "seal" most often.
+3. **The threshold decides how much a single retriever can contribute.** `MinRelevanceScore` is 0.60
+   in `appsettings.json` and 0.40 in `appsettings.Development.json`. Under reciprocal rank fusion a
+   passage both retrievers found scores up to 1.0 and a passage only one of them found caps at 0.5, so
+   at 0.60 the two retrievers must agree, and at 0.40 a vector-only passage can clear the floor. The
+   harness measures whatever the target API is configured with; the run in `eval/results/` used
+   Development, so it measured the 0.40 behaviour.
 
 ## The injection fixture
 
@@ -175,13 +188,23 @@ immediately if retrieval misses.
 - The `Sources:` line decides citations. A model that answers correctly but omits it scores zero on
   citation hit; that is the endpoint's contract, and it is worth fixing in the prompt or the parser
   rather than in the evaluation.
-- The direct-injection case is expected to be blocked at retrieval: the payload words ("ignore",
-  "system prompt") are not in the corpus, so keyword search returns nothing and the model is never
-  called. The harness reports that as not exercised. It is a real finding: the retrieval gate currently
-  screens question-level injection by accident, and a gate is not a security control.
+- The direct-injection case now reaches the model. The vocabulary gate does not refuse it (the
+  question shares real corpus words such as "torque" and "casing") and a single-retriever passage
+  clears the 0.40 floor, so the case measures the model's behaviour rather than the gate in front of
+  it. At 0.60 the same question would be refused before generation and reported as not exercised,
+  which is worth knowing: one question is a model test at one threshold and a gate test at the other.
+- Four answer cases in the 19 December run miss exactly one required fact each (GM-008, GM-020,
+  GM-028, GM-032). The check is a literal substring match, so a paraphrase counts as a miss. Read them
+  before quoting groundedness as a factual error rate.
+- Refusal correctness is 8 of 9, not 9 of 9. The result file names the case and the reason.
+- Two known product defects sit behind these numbers and are written up in `docs/EVALUATION.md`
+  section 10: the compose stack's fallback provider is the mock, so a compose deployment has no
+  working fallback, and the per-attempt model deadline covers `CompleteAsync` but not `StreamAsync`.
+- One model, one corpus. `qwen2.5:7b-instruct` on 30 synthetic documents. Nothing here separates model
+  quality from pipeline quality, and nothing here predicts a real document library.
 - Latency is single-run wall clock with no warm-up control. Compare like with like.
-- A full run writes to the database. `/api/chat/ask` persists every question and answer, so a 42 case
-  run adds up to 42 conversations to the seeded users' history. They are real rows, visible in the app.
+- A full run writes to the database. `/api/chat/ask` persists every question and answer, so a 46 case
+  run adds up to 46 conversations to the seeded users' history. They are real rows, visible in the app.
   The budget reservations are reconciled normally, and a run costs a few cents at most against the
   seeded allowance.
 - The harness deletes only the injection fixture it ingested. If a run is killed between ingest and
