@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Golden set for the EquipFlow grounded-answer pipeline (D5 industrial maintenance, Line-1 corpus). Every answerable case names the seeded document and section that contains the answer; every reference answer was written from that text. Questions are deliberately written in the terse register technicians use in the field, because the keyword retriever uses the Postgres 'simple' configuration with websearch AND semantics: a question carrying words that do not appear in a chunk cannot retrieve it. See eval/README.md.",
+  "description": "Golden set for the EquipFlow grounded-answer pipeline (D5 industrial maintenance, Line-1 corpus). Every answerable case names the seeded document and section that contains the answer; every reference answer was written from that text. Questions are written in the register a technician uses, and the seven conversational cases exist to check that the register no longer decides the result: the whole-question keyword search runs the Postgres english configuration, so stopwords are dropped and terms are stemmed, but the remaining terms are still ANDed, and a question that names a document has that document read in document order. See eval/README.md.",
   "cases": [
     {
       "id": "GM-001",
