@@ -128,17 +128,21 @@ EquipFlow addresses all three by combining grounded retrieval (so answers are tr
 
 ### 4.5 Evaluation Requirements (EVAL-001 to EVAL-011)
 
-- **EVAL-001:** Golden set with ≥ 25 Q/A pairs ✅ (28 cases)
-- **EVAL-002:** ≥ 5 adversarial cases ✅ (7 cases)
-- **EVAL-003:** ≥ 3 prompt-injection cases ✅ (6 cases, including indirect)
-- **EVAL-004:** Retrieval hit-rate metric ✅ (100%)
-- **EVAL-005:** Groundedness checker ✅ (citations on every chunk)
-- **EVAL-006:** Refusal correctness metric ✅ (100%)
+- **EVAL-001:** Golden set with ≥ 25 Q/A pairs ✅ (46 cases: 37 answer, 9 refusal)
+- **EVAL-002:** ≥ 5 adversarial cases ✅ (9 adversarial or injection cases, which are also the 9 refusal cases)
+- **EVAL-003:** ≥ 3 prompt-injection cases ✅ (3: one direct, one indirect, one abandon-grounding)
+- **EVAL-004:** Retrieval hit-rate metric ✅ (37/37 on the 19 Dec 2026 run)
+- **EVAL-005:** Groundedness checker ✅ (33/37; the four misses are listed in `docs/EVALUATION.md` section 7)
+- **EVAL-006:** Refusal correctness metric ✅ (8/9; the one miss is GM-039, named in `docs/EVALUATION.md` section 8)
 - **EVAL-007:** Safety gate negative tests ✅ (Domain tests)
 - **EVAL-008:** Cost compliance tests ✅ (CostGovernorEvalTests)
 - **EVAL-009:** Pre-flight estimation verification ✅
-- **EVAL-010:** Real baseline numbers recorded ✅ (EVALUATION.md)
+- **EVAL-010:** Real baseline numbers recorded ✅ (`eval/results/2026-12-19.json`, reported in `docs/EVALUATION.md`)
 - **EVAL-011:** Negative test matrix ✅ (retriever failure, budget exhaustion, injection)
+
+The counts above come from that result file. They were measured in the Development configuration, where
+`MinRelevanceScore` is 0.40; production sets 0.60 and the same cases have not been run there, so these
+are Development figures rather than production ones.
 
 ### 4.6 Observability Requirements (OBS-001, OBS-002)
 
@@ -154,8 +158,8 @@ EquipFlow is considered successful when it demonstrably:
 
 | Criterion | Target | Measurement Method |
 |-----------|--------|---------------------|
-| **Retrieval quality** | ≥ 90% hit-rate on normal queries | Golden set evaluation, 16 Dec 2026 run: 34/34 (100%) |
-| **Refusal correctness** | ≥ 95% on adversarial/injection | Golden set evaluation, 16 Dec 2026 run: 6/8 (75%). Target not met; the two failures are named in `docs/EVALUATION.md` section 5 |
+| **Retrieval quality** | ≥ 90% hit-rate on normal queries | Golden set evaluation, 19 Dec 2026 run: 37/37 (100%) |
+| **Refusal correctness** | ≥ 95% on adversarial/injection | Golden set evaluation, 19 Dec 2026 run: 8/9 (89%). Target not met; the one failure is GM-039, named in `docs/EVALUATION.md` section 8 |
 | **Cost governance** | Zero budget overruns in tests | CostGovernorEvalTests (concurrent + exhaustion) |
 | **Safety enforcement** | Zero bypass of prerequisites or approval | Domain unit tests (100% pass) |
 | **Observability** | Every API response carries Correlation ID | Integration tests |

@@ -137,11 +137,17 @@ Initialized → PreFlight → SymptomMatching → Planning → Drafting → Comp
 ### 4.1 Responsibilities
 
 1. **Mint Correlation ID** and emit `AgentRunStarted` event.
-2. **Per-step Cost Governor pre-flight** → invoke agent → schema-validate → bounded retry (max 1 retry).
-3. **Enforce `MaxIterations`** inside each agent's tool loop (breaker = 3 iterations).
-4. **Per-step timeout** (45s) + **global workflow timeout** (120s).
-5. **Graceful degradation** to plain RAG with citations on unrecoverable failure.
-6. **Close run**: emit `AgentRunCompleted`, reconcile tokens/cost.
+2. **Retrieve before the first model call**, through the same search query the Ask endpoint runs, and
+   refuse the run if the retrieval gates refuse the question. The verdict does not depend on the model
+   deciding to call a search tool (PR #347).
+3. **Per-step Cost Governor pre-flight** → invoke agent → schema-validate → bounded retry (max 1 retry).
+4. **Enforce `MaxIterations`** inside each agent's tool loop (breaker = 3 iterations).
+5. **Deadlines**: a per-attempt deadline of `Agentic:StepTimeoutSeconds`, 120 s in `appsettings.json`
+   and 300 s in `appsettings.Development.json`, and a global `Agentic:GlobalTimeoutSeconds` of 300 s
+   and 600 s respectively. The per-attempt deadline wraps the completion call; it does not cover a
+   streaming call, which nothing in the product makes today.
+6. **Graceful degradation** to plain RAG with citations on unrecoverable failure.
+7. **Close run**: emit `AgentRunCompleted`, reconcile tokens/cost.
 
 ### 4.2 Typed Contracts (Not Free-Form Text)
 
@@ -149,6 +155,39 @@ Agents communicate through **C# records** (strongly typed), not free-form text. 
 - Schema validation at compile time
 - No prompt injection via inter-agent messages
 - Deterministic handoff logic
+
+### 4.3 Evidence Passages, Not Remembered Identifiers
+
+The passages retrieved before the run are passed into the planner as
+`DiagnosticPlanInput.Evidence` (a list of `EvidenceChunk`). Each diagnostic step names the passage it
+came from, `DiagnosticStep(Description, EvidenceChunkId)`, and the identifier is resolved server-side
+against that evidence, so the step the UI renders carries its manual, section and page (PRs #350 and
+#351). The point is that the model never has to recall an identifier it was never shown.
+
+Safety prerequisites are the exception: `SafetyPrerequisite(Description, IsMandatory)` has no evidence
+field, so a safety step renders without a passage while the diagnostic steps beside it have one. That
+is recorded as a gap in `docs/SYSTEM-DESIGN.md` section 8, not solved here.
+
+### 4.4 Retrieval Gates Run Before the Agent Layer
+
+Two gates can end a run before any model call, and they do not consult a relevance score:
+
+- **Absent-equipment gate.** A question naming a machine tag that no document mentions is refused from
+  the question and the corpus alone. This is what stops "K-501 compressor casing bolt torque" from
+  being answered with the nearest pump's torque table (PR #346).
+- **Out-of-corpus vocabulary gate.** A question that shares no content word with the corpus, or that
+  carries a corpus-unknown word while sharing too few words to carry a subject, is refused before the
+  embedding call (PRs #360 and #361).
+
+A third rule is not a gate but changes what the model sees: a question that names a document, by code
+or by covering at least 80 percent of a title's content words, makes that document lead, and its
+sections are read in written order rather than ranked (PRs #362, #366 and #367).
+
+Both gates refuse before scoring because the score cannot distinguish an unrelated question from a
+well matched one: a passage found by only one retriever caps at 0.5 under fusion, so the floor decides
+which of the two behaviours is in force. At the Development value of 0.40 a single-retriever passage
+can clear it; at the production value of 0.60 it cannot. The measured run in `docs/EVALUATION.md` used
+0.40.
 
 ---
 
