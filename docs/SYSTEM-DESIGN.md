@@ -306,6 +306,23 @@ Post-Execution Reconciliation
 Attribute cost to RunId + AgentId
 ```
 
+**The cheaper tier, and the rate that stands in for it.** Step 1 of the cascade is the only place a
+price is invented. `CostGovernorService.EstimateAndReserveAsync` asks `IModelRouter` for a cheaper
+route; if the router supplies none, the next line substitutes a synthetic route priced at half the
+primary (`MockFallbackRateMultiplier = 0.5m`, `CostGovernorService.cs:22` and `:70`). That route is
+used only when it is cheaper than the primary, and when it is, a reservation made against it and a
+refusal that reports it both carry the invented figure: the reservation's estimated cost is what the
+spend record keeps in its reserved column, which `BudgetSummaryDto` surfaces as `EstimatedCost`.
+
+Whether that can happen in the running system depends on the router. `BudgetAwareModelRouter`
+(`Program.cs:208`) returns a route for any non-zero primary price, so in the shipped API the
+synthetic route never wins the price comparison and nothing is reserved at half price. It is
+reachable by a host that supplies no router, which is how `CostGovernorServiceTests` builds the
+service, and one of its tests asserts a refusal whose estimated cost is the synthetic figure. What
+this means for a reader: the amount actually charged is recomputed from real pricing at
+reconciliation, but an estimated cost in a refusal or in a spend record can, under those conditions,
+come from a rate no provider charges.
+
 ### 5.2 Database Schema (UserBudget)
 
 ```sql
