@@ -192,12 +192,34 @@ without the same 46 cases behind it.
 | GM-032 | carrier frequency heatsink blocked? | `kHz` |
 
 Each of the four passed every other check: it retrieved an expected section, cited an expected
-document, and introduced no number that was not in its passages. The single miss is a required fact.
-The check is a literal substring match on the case's `mustMention`, so a paraphrase counts as a miss:
-"three drops per minute" would fail `3 drops` even though a technician would read it as the same
-instruction. Read these four before quoting the
-groundedness figure as a factual error rate; the honest description is that the answers were
-incomplete against a literal checklist, not that they were wrong about the plant.
+document, and introduced no number that was not in its passages. The single miss is a required fact,
+and in all four the fact was in a passage the answer itself cited, so none of them is a retrieval
+failure. The check is a literal substring match on the case's `mustMention`: "three drops per minute"
+would fail `3 drops` even though a technician would read it as the same instruction. Read these four
+before quoting the groundedness figure as a factual error rate. None of them is a wrong answer about
+the plant, and only three of them are missing content: the fourth is the check failing on a word.
+
+Three of the four are the system failing on exactly the point the case was written to measure, not
+incidental gaps. GM-008 leaves out the failure threshold and the instruction not to tighten the
+gland, and its note names the intuitive fix as the trap the case exists for. GM-028 stops at the
+blocked orifice without reaching the solids loading, and its note says the case passes only if the
+answer reaches the water quality cause. GM-032 covers the blocked heatsink without the carrier
+frequency change, and its note says the answer has to connect that change to the trips.
+
+The fourth is the check rather than the answer. GM-020's answer reads "the loss of instrument air
+causes the valve to open fully" where the case requires `opens fully`. The comparison is a literal
+substring match: `result.MissingMentions` is built at `eval/EquipFlow.Eval/CaseEvaluator.cs:125` by
+the `Contains` helper in the same file, which lowercases both sides and asks whether one string
+appears inside the other. "Opens" is not inside "open", so the fact counts as missing although it is
+there, and it is the point that case exists to test: its note is that an answer treating this fail
+action as a fault has misread the design. Read as a fact check rather than a string check, required
+facts would be 34 of 37 and groundedness 33 of 37.
+
+The case file and the harness are left as they are, so the published figures are the ones the
+harness produced. Normalising the comparison is one helper, but it needs a fresh run to produce a
+clean artifact, and a fresh run resamples the model. The number would then move for two reasons at
+once, the corrected check and a different set of answers, and no later reader could separate them. It
+belongs to its own change, with its own run, and its own before and after.
 
 None of the four is on the demo path. The four questions behind the Ask page suggestion buttons
 (GM-043, GM-044, GM-045, GM-046) all pass.
