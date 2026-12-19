@@ -12,6 +12,14 @@ public sealed class GetDocumentByIdQueryHandler(IDocumentRepository repository)
         var document = await repository.GetByIdAsync(request.Id, cancellationToken);
         if (document is null) return null;
 
+        // This read already loads the chunks, so the placement comes off them directly.
+        var equipment = document.Chunks
+            .Select(chunk => chunk.EquipmentId)
+            .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+        var productionLine = document.Chunks
+            .Select(chunk => chunk.ProductionLine)
+            .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+
         return new DocumentDto(
             document.Id,
             document.Title,
@@ -21,6 +29,8 @@ public sealed class GetDocumentByIdQueryHandler(IDocumentRepository repository)
             document.Metadata.Section,
             document.Metadata.Version,
             document.Metadata.Format,
-            document.CreatedAt);
+            document.CreatedAt,
+            equipment,
+            productionLine);
     }
 }
