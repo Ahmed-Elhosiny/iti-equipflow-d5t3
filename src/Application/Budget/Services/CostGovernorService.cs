@@ -146,9 +146,17 @@ public sealed class CostGovernorService(
             var actualCost = Money.FromDecimal(
                 actualUsage.PromptTokens / 1000m * pricing.Item1 + actualUsage.CompletionTokens / 1000m * pricing.Item2);
 
-            if (actualCost > reservation.EstimatedCost && lockedBudget.AvailableAmount < actualCost - reservation.EstimatedCost)
+            // A limit that no longer covers what is already consumed, because a manager lowered it
+            // while this answer was in flight, must not turn a finished answer into a 503. The commit
+            // is capped at what is left (often nothing) instead of throwing.
+            var wouldExceedLimit = lockedBudget.ConsumedAmount.Amount
+                + actualCost.Amount
+                + (lockedBudget.ReservedAmount.Amount - reservation.EstimatedCost.Amount)
+                > lockedBudget.TotalLimit.Amount;
+
+            if (wouldExceedLimit)
             {
-                logger.LogWarning("Reconciling reservation {ReservationId}: insufficient budget for extra cost. Capping commit to available limit.", reservationId);
+                logger.LogWarning("Reconciling reservation {ReservationId}: the limit no longer covers the commit. Capping it at the available amount.", reservationId);
                 lockedBudget.CommitCapped(parsedReservationId, actualCost);
             }
             else
