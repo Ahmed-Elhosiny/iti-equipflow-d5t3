@@ -192,44 +192,38 @@ public class DatabaseSeeder
             document.MarkAsProcessing();
 
             var chunks = _chunker.ChunkText(seedDocument.Body);
-            if (chunks.Count == 0)
+
+            // The front-matter block is dropped here rather than at query time: it is the document's
+            // title, procedure code and synthetic-sample disclaimer, it answers nothing, and it wins
+            // the lexical matches the answer needs. Page numbers keep counting from the title page,
+            // so no citation renumbers because of it.
+            var planned = SeedChunkPlan.Build(chunks, seedDocument.Title);
+            if (planned.Count == 0)
             {
                 throw new InvalidOperationException(
                     $"Seed document '{seedDocument.Title}' produced no chunks. Check that its body is not empty.");
             }
 
-            var chunkTexts = chunks.Select(chunk => chunk.Text).ToList();
+            var chunkTexts = planned.Select(entry => entry.Chunk.Text).ToList();
 
             _logger.LogInformation(
                 "Generating embeddings for {Title} ({Count} chunks)...",
                 seedDocument.Title,
-                chunks.Count);
+                planned.Count);
 
             var embeddings = await _embeddingPort.GenerateEmbeddingsAsync(chunkTexts, cancellationToken);
 
-            if (embeddings.Length != chunks.Count)
+            if (embeddings.Length != planned.Count)
             {
                 throw new InvalidOperationException(
-                    $"Embedding count mismatch for '{seedDocument.Title}': expected {chunks.Count}, got {embeddings.Length}.");
+                    $"Embedding count mismatch for '{seedDocument.Title}': expected {planned.Count}, got {embeddings.Length}.");
             }
 
-            // Page numbers follow the document structure: the title block is page 1 and every new
-            // markdown section starts a new page. This keeps the citation page stable and truthful.
-            var pageNumber = 1;
-            string? previousSection = null;
-
-            for (var index = 0; index < chunks.Count; index++)
+            for (var index = 0; index < planned.Count; index++)
             {
-                var chunkResult = chunks[index];
+                var chunkResult = planned[index].Chunk;
                 var section = chunkResult.Section ?? "General";
-
-                if (previousSection is not null
-                    && !string.Equals(section, previousSection, StringComparison.Ordinal))
-                {
-                    pageNumber++;
-                }
-
-                previousSection = section;
+                var pageNumber = planned[index].PageNumber;
 
                 var chunkMetadata = new DocumentMetadata(
                     Source: seedDocument.Source,
