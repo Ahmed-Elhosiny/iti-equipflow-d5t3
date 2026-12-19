@@ -76,9 +76,18 @@ public sealed partial class StructureAwareTextChunker : ITextChunker
 
         var start = 0;
         var previousEnd = -1;
-        
+
         // Context prefix for the chunk based on section
         var contextPrefix = string.IsNullOrEmpty(section) ? "" : $"[Section: {section}]\n";
+
+        // A block that fits is one chunk. Without this the loop below splits it anyway when the
+        // block ends with anything after its last sentence terminator: it emits the text up to the
+        // terminator and then a second chunk holding the overlap tail, so a short section became a
+        // fragment plus a 50-character duplicate of its own ending.
+        if (text.Length <= maxChunkSize)
+        {
+            return [new ChunkResult(contextPrefix + text.Trim(), section)];
+        }
 
         while (start < text.Length)
         {

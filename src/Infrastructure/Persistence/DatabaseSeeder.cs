@@ -191,13 +191,8 @@ public class DatabaseSeeder
             var document = new Document(seedDocument.Title, seedDocument.Type, documentMetadata);
             document.MarkAsProcessing();
 
-            var chunks = _chunker.ChunkText(seedDocument.Body);
-
-            // The front-matter block is dropped here rather than at query time: it is the document's
-            // title, procedure code and synthetic-sample disclaimer, it answers nothing, and it wins
-            // the lexical matches the answer needs. Page numbers keep counting from the title page,
-            // so no citation renumbers because of it.
-            var planned = SeedChunkPlan.Build(chunks, seedDocument.Title);
+            // One section, one chunk, and the title page is not stored. See SeedChunkPlan.
+            var planned = SeedChunkPlan.Plan(_chunker, seedDocument.Body, seedDocument.Title);
             if (planned.Count == 0)
             {
                 throw new InvalidOperationException(
@@ -251,7 +246,7 @@ public class DatabaseSeeder
 
             _context.Documents.Add(document);
 
-            totalChunks += chunks.Count;
+            totalChunks += planned.Count;
             await _context.SaveChangesAsync(cancellationToken);
 
             _logger.LogInformation(
@@ -260,7 +255,7 @@ public class DatabaseSeeder
                 seedDocument.Type,
                 seedDocument.EquipmentId ?? "plant-wide",
                 seedDocument.ProductionLine ?? "all lines",
-                chunks.Count);
+                planned.Count);
         }
 
         _logger.LogInformation(
