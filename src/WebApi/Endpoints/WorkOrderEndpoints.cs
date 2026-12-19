@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Security.Claims;
 using EquipFlow.Application.Common;
 using EquipFlow.Application.WorkOrders.Commands;
 using EquipFlow.Application.WorkOrders.Queries;
+using EquipFlow.Domain.Constants;
 using EquipFlow.Domain.Enums;
 using EquipFlow.WebApi.Middleware;
 using MediatR;
@@ -63,6 +65,24 @@ public static class WorkOrderEndpoints
             .Produces<IEnumerable<WorkOrderDto>>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status401Unauthorized);
 
+        app.MapGet("/api/workorders/fleet", GetFleet)
+            .WithName("SearchFleetWorkOrders")
+            .WithSummary("Search work orders across the whole fleet (Manager and Supervisor only)")
+            .WithDescription(
+                "Server-side filters and paging over every user's work orders. status filters by lifecycle " +
+                "status; equipment matches a case-insensitive fragment of the equipment name or asset " +
+                "number; createdBy and decidedBy take a user id or 'me' (decidedBy matches the latest " +
+                "decision and any approval action the user recorded, so an order they approved is still " +
+                "theirs after a later cancellation); createdFrom and createdTo take yyyy-MM-dd or an ISO " +
+                "8601 timestamp, are inclusive, and a date-only createdTo covers the whole day. " +
+                "page is 1-based and pageSize is 1-100.")
+            .WithTags("Work Orders")
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Manager, Roles.Supervisor))
+            .Produces<PagedResult<WorkOrderDto>>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden);
+
         app.MapGet("/api/workorders/pending-approvals", GetPendingApprovals)
             .WithName("GetPendingWorkOrderApprovals")
             .WithSummary("Get work orders pending supervisor approval")
@@ -119,6 +139,23 @@ public static class WorkOrderEndpoints
 
         app.MapPost("/api/workorders/{id:guid}/dispatch", Dispatch)
             .WithName("DispatchWorkOrder")
+            .WithTags("Work Orders")
+            .RequireAuthorization("Supervisor")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden);
+
+        app.MapPost("/api/workorders/{id:guid}/cancel", Cancel)
+            .WithName("CancelWorkOrder")
+            .WithSummary("Cancel a work order that is awaiting or past approval")
+            .WithDescription(
+                "Supervisor only. Allowed from PendingApproval (nobody decided it yet) and Approved " +
+                "(decided, not yet dispatched). Draft, Rejected, Dispatched and Cancelled are refused with 409. " +
+                "The cancellation is recorded as the latest decision and as a Cancelled approval action, " +
+                "keeping the earlier decisions in the audit trail.")
             .WithTags("Work Orders")
             .RequireAuthorization("Supervisor")
             .Produces(StatusCodes.Status204NoContent)
@@ -288,6 +325,61 @@ public static class WorkOrderEndpoints
         return Results.Ok(workOrders);
     }
 
+    private static async Task<IResult> GetFleet(
+        ClaimsPrincipal user,
+        ISender sender,
+        CancellationToken cancellationToken,
+        WorkOrderStatus? status = null,
+        string? equipment = null,
+        string? createdBy = null,
+        string? createdFrom = null,
+        string? createdTo = null,
+        string? decidedBy = null,
+        int page = 1,
+        int pageSize = WorkOrderSearchLimits.DefaultPageSize)
+    {
+        var userId = user.GetUserId();
+        if (!userId.HasValue)
+        {
+            return Results.Unauthorized();
+        }
+
+        DateTimeOffset? createdFromInstant;
+        DateTimeOffset? createdToExclusive;
+
+        try
+        {
+            createdFromInstant = ParseUtcInstant(createdFrom, "createdFrom");
+            createdToExclusive = ParseUtcUpperBound(createdTo, "createdTo");
+        }
+        catch (ArgumentException exception)
+        {
+            return Results.BadRequest(exception.Message);
+        }
+
+        try
+        {
+            var results = await sender.Send(
+                new SearchWorkOrdersQuery(
+                    userId.Value.ToString(),
+                    status,
+                    equipment,
+                    createdBy,
+                    createdFromInstant,
+                    createdToExclusive,
+                    decidedBy,
+                    page,
+                    pageSize),
+                cancellationToken);
+
+            return Results.Ok(results);
+        }
+        catch (ArgumentException exception)
+        {
+            return Results.BadRequest(exception.Message);
+        }
+    }
+
     private static Task<IResult> Submit(
         Guid id,
         HttpContext httpContext,
@@ -372,6 +464,22 @@ public static class WorkOrderEndpoints
                 GetCorrelationId(httpContext)),
             cancellationToken);
 
+    private static Task<IResult> Cancel(
+        Guid id,
+        WorkOrderCancelRequest? request,
+        HttpContext httpContext,
+        ISender sender,
+        CancellationToken cancellationToken) =>
+        ExecuteTransition(
+            httpContext,
+            sender,
+            new CancelWorkOrderCommand(
+                id,
+                GetUserId(httpContext) ?? string.Empty,
+                request?.Comment,
+                GetCorrelationId(httpContext)),
+            cancellationToken);
+
     private static async Task<IResult> ExecuteTransition<TCommand>(
         HttpContext httpContext,
         ISender sender,
@@ -420,7 +528,65 @@ public static class WorkOrderEndpoints
     private static string? GetCorrelationId(HttpContext httpContext) =>
         httpContext.Items[CorrelationIdMiddleware.ItemKey]?.ToString();
 
+    /// <summary>
+    /// Parses a lower date bound. A date with no time (yyyy-MM-dd) means midnight UTC that day; a
+    /// timestamp keeps its own offset and is normalised to UTC. A bare date is read as UTC rather
+    /// than as the server's local zone so the same request filters the same rows everywhere.
+    /// </summary>
+    private static DateTimeOffset? ParseUtcInstant(string? value, string parameterName)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var text = value.Trim();
+
+        if (DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dateOnly))
+        {
+            return new DateTimeOffset(dateOnly.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+        }
+
+        if (DateTimeOffset.TryParse(
+                text,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var instant))
+        {
+            return instant;
+        }
+
+        throw new ArgumentException(
+            $"{parameterName} must be a date (yyyy-MM-dd) or an ISO 8601 timestamp.",
+            parameterName);
+    }
+
+    /// <summary>
+    /// Parses an upper date bound into the exclusive instant the query compares against, so the bound
+    /// is inclusive for the caller: a date-only value covers that whole day, and a timestamp covers
+    /// the instant itself.
+    /// </summary>
+    private static DateTimeOffset? ParseUtcUpperBound(string? value, string parameterName)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var text = value.Trim();
+
+        if (DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dateOnly))
+        {
+            return new DateTimeOffset(dateOnly.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+        }
+
+        var instant = ParseUtcInstant(text, parameterName);
+        return instant?.AddTicks(1);
+    }
+
     private sealed record WorkOrderDecisionRequest(string? Comment = null);
+
+    private sealed record WorkOrderCancelRequest(string? Comment = null);
         private sealed record WorkOrderEditAndApproveRequest(
         string? Comment = null,
         string? Title = null,
