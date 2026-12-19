@@ -29,9 +29,11 @@ public sealed class OpenAILLMGenerationAdapter : ILLMGenerationPort
     /// <param name="logger">The logger used to record generation failures.</param>
     public OpenAILLMGenerationAdapter(
         IOptions<OpenAIOptions> options,
+        IOptions<LlmOptions> llmOptions,
         ILogger<OpenAILLMGenerationAdapter> logger)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(llmOptions);
         ArgumentNullException.ThrowIfNull(logger);
 
          if (string.IsNullOrWhiteSpace(options.Value.ApiKey))
@@ -45,9 +47,11 @@ public sealed class OpenAILLMGenerationAdapter : ILLMGenerationPort
             clientOptions.Endpoint = new Uri(options.Value.Endpoint);
         }
 
-        // FIX: Increase network timeout to 5 minutes to prevent TaskCanceledException
-        // when LLM inference + retries exceed the default 100s HttpClient limit.
-        clientOptions.NetworkTimeout = TimeSpan.FromSeconds(300);
+        // The per-attempt deadline is configuration (Llm:RequestTimeoutSeconds), not a constant:
+        // a provider that hangs has to give up in time for the next provider in the chain to
+        // answer. The client's own timeout is set from the same key so the SDK does not sit on a
+        // dead socket after the chain has already moved on.
+        clientOptions.NetworkTimeout = TimeSpan.FromSeconds(Math.Max(1, llmOptions.Value.RequestTimeoutSeconds));
         clientOptions.RetryPolicy = new ClientRetryPolicy(0);
 
         var credential = new ApiKeyCredential(options.Value.ApiKey);

@@ -25,6 +25,8 @@ public static class LLMServiceCollectionExtensions
         IConfiguration configuration)
     {
         services.AddHttpClient();
+        services.Configure<Application.Options.LlmOptions>(
+            configuration.GetSection("Llm"));
         services.Configure<Application.Options.OpenAIOptions>(
             configuration.GetSection("Llm:OpenAI"));
         services.Configure<Application.Options.OllamaOptions>(

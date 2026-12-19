@@ -47,6 +47,7 @@ public static class ChatEndpoints
         ITokenEstimator tokenEstimator,
         ILoggerFactory loggerFactory,
         IOptions<OpenAIOptions> openAiOptions,
+        IOptions<AgenticOptions> agenticOptions,
         CancellationToken cancellationToken)
     {
         var userId = httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier)
@@ -177,20 +178,47 @@ public static class ChatEndpoints
 
         var reservationId = reservation.ReservationId.Value;
         var reservationSettled = false;
+
+        Task<CompletionResult> CompleteAsync(int maxTokens) => modelProvider.CompleteAsync(
+            new CompletionRequest(
+                prompt,
+                promptTemplate.SystemPrompt,
+                Model: reservation.ModelName,
+                Temperature: 0.2f,
+                MaxTokens: maxTokens,
+                ReservationId: reservationId.ToString()),
+            cancellationToken);
+
         try
         {
+            var answerTokenBudget = agenticOptions.Value.MaxAnswerTokens;
             CompletionResult completion;
+            EquipFlow.Domain.Budget.ValueObjects.TokenUsage usage;
             try
             {
-                completion = await modelProvider.CompleteAsync(
-                    new CompletionRequest(
-                        prompt,
-                        promptTemplate.SystemPrompt,
-                        Model: reservation.ModelName,
-                        Temperature: 0.2f,
-                        MaxTokens: 512,
-                        ReservationId: reservationId.ToString()),
-                    cancellationToken);
+                completion = await CompleteAsync(answerTokenBudget);
+                usage = EquipFlow.Domain.Budget.ValueObjects.TokenUsage.FromActual(
+                    completion.Usage.InputTokens,
+                    completion.Usage.OutputTokens);
+
+                if (WasCutByTokenLimit(completion))
+                {
+                    // A cut answer still looks like an answer, minus its Sources line. Retrying once
+                    // with double the budget is cheaper than handing back half a procedure, and the
+                    // first call's tokens are added to the usage so the budget still accounts for
+                    // both attempts.
+                    loggerFactory.CreateLogger(nameof(ChatEndpoints)).LogWarning(
+                        "Answer for user {UserId} was cut at {Tokens} tokens; retrying with {RetryTokens}.",
+                        userId,
+                        answerTokenBudget,
+                        answerTokenBudget * 2);
+
+                    var retried = await CompleteAsync(answerTokenBudget * 2);
+                    usage = EquipFlow.Domain.Budget.ValueObjects.TokenUsage.FromActual(
+                        completion.Usage.InputTokens + retried.Usage.InputTokens,
+                        completion.Usage.OutputTokens + retried.Usage.OutputTokens);
+                    completion = retried;
+                }
             }
             catch (InvalidOperationException exception)
             {
@@ -210,9 +238,7 @@ public static class ChatEndpoints
                     title: "A grounded answer is unavailable.");
             }
 
-            var actualUsage = EquipFlow.Domain.Budget.ValueObjects.TokenUsage.FromActual(
-                completion.Usage.InputTokens,
-                completion.Usage.OutputTokens);
+            var actualUsage = usage;
             var modelUsed = string.IsNullOrWhiteSpace(completion.ModelIdentifier)
                 || completion.ModelIdentifier == "unknown"
                     ? reservation.ModelName ?? openAiOptions.Value.Model
@@ -282,6 +308,10 @@ public static class ChatEndpoints
             }
         }
     }
+
+    private static bool WasCutByTokenLimit(CompletionResult completion) =>
+        completion.FinishReason is not null
+        && completion.FinishReason.Contains("length", StringComparison.OrdinalIgnoreCase);
 
     private static bool HasPassages(SearchDocumentsQueryResult result) =>
         !result.IsRefusal && result.Results.Count > 0;

@@ -24,6 +24,15 @@ public sealed class AgenticOptions
     public double MinRelevanceScore { get; set; } = 0.40;
 
     /// <summary>
+    /// Completion tokens allowed for a grounded answer on the ask endpoint. It was a literal 512,
+    /// which cut a seal replacement procedure off mid-removal: the model never reached the
+    /// installation step, never reached its Sources line, and the answer came back uncited and
+    /// incomplete. A procedure answer needs about 1050 tokens, so 1200 finishes one with margin.
+    /// Per request, not global: the agentic generators set their own budgets.
+    /// </summary>
+    public int MaxAnswerTokens { get; set; } = 1200;
+
+    /// <summary>
     /// Maximum number of retries for transient LLM network/rate-limit errors before cascading to the next provider (FR-5 / ADR-001).
     /// </summary>
     public int MaxLlmRetries { get; set; } = 3;
