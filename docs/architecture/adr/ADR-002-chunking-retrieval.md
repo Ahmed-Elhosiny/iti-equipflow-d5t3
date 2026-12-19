@@ -13,8 +13,8 @@ We will implement a **Structure-Aware Chunking** strategy combined with **Hybrid
 
 ### 1. Chunking Strategy: Structure-Aware (Hierarchical)
 *   **Primary Method:** Parse documents and split chunks based on structural boundaries (Headers H1-H3, numbered lists for SOP steps). 
-*   **Context Injection:** Every chunk will inherit parent headers as contextual prefixes (e.g., `[Manual: P-101] > [Section: Safety] > Step 1...`).
-*   **Fallback:** Fixed-size chunking (500 tokens, 50 overlap) only for unstructured plain-text sections.
+*   **Context Injection:** Every chunk is prefixed with the section it came from, as `[Section: Safety]`. The richer prefix this ADR originally described, carrying the document and the parent heading as `[Manual: P-101] > [Section: Safety] > Step 1...`, was never built; the shipped prefix carries the section only.
+*   **Fallback:** a document with no detectable headings becomes a single section, still chunked to the 2,100 character budget with 100 characters of overlap. Fixed-window chunking is not used: the seed and upload paths share `DocumentChunkPlan`.
 *   **Metadata Preservation (FR-008, FR-009):** Every chunk will carry strict metadata: `DocumentId`, `DocumentType`, `EquipmentId`, `ProductionLine`, `Version`, `Page/Section`.
 
 ### 2. Retrieval Strategy: Hybrid Search with Metadata Pre-filtering
