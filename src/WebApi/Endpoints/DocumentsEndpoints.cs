@@ -43,6 +43,19 @@ public static class DocumentsEndpoints
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status401Unauthorized);
 
+        endpoints.MapGet("/api/documents/{id:guid}/chunks", GetDocumentChunks)
+            .WithName("GetDocumentChunks")
+            .WithSummary("List a document's chunks in reading order")
+            .WithDescription(
+                "Read only. Each chunk with its text, the section it belongs to and the page it " +
+                "starts on, ordered by page and then by the section's own number. A file with no " +
+                "page numbers (DOCX) returns a null page rather than a page nobody supplied.")
+            .WithTags("Documents")
+            .RequireAuthorization()
+            .Produces<IReadOnlyList<DocumentChunkDto>>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status401Unauthorized);
+
         endpoints.MapDelete("/api/documents/{id:guid}", DeleteDocument)
             .WithName("DeleteDocument")
             .WithSummary("Delete a document and its chunks (Manager only)")
@@ -72,6 +85,15 @@ public static class DocumentsEndpoints
         var query = new GetDocumentByIdQuery(id);
         var result = await sender.Send(query, cancellationToken);
         return result is null ? Results.NotFound() : Results.Ok(result);
+    }
+
+    private static async Task<IResult> GetDocumentChunks(
+        Guid id,
+        ISender sender,
+        CancellationToken cancellationToken)
+    {
+        var chunks = await sender.Send(new GetDocumentChunksQuery(id), cancellationToken);
+        return chunks is null ? Results.NotFound() : Results.Ok(chunks);
     }
 
     private static async Task<IResult> DeleteDocument(
