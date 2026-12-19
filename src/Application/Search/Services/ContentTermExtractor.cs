@@ -47,7 +47,7 @@ public static class ContentTermExtractor
     /// Returns up to <see cref="MaxTerms"/> distinct content words from <paramref name="text"/>,
     /// lower-cased and in the order they appear.
     /// </summary>
-    public static IReadOnlyList<string> Extract(string? text)
+    public static IReadOnlyList<string> Extract(string? text, int maxTerms = MaxTerms)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -70,7 +70,7 @@ public static class ContentTermExtractor
                 terms.Add(word);
             }
 
-            if (terms.Count == MaxTerms)
+            if (terms.Count >= maxTerms)
             {
                 break;
             }

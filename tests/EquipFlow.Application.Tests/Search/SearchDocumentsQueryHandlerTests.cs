@@ -70,6 +70,7 @@ public sealed class SearchDocumentsQueryHandlerTests
             KnownTags(),
             KnownVocabulary(),
             NoNamedDocuments(),
+            NoTitleNamedDocuments(),
             rerankerPort);
 
         // Act
@@ -192,6 +193,7 @@ public sealed class SearchDocumentsQueryHandlerTests
                 KnownTags(),
                 KnownVocabulary(),
                 NoNamedDocuments(),
+                NoTitleNamedDocuments(),
                 rerankerPort),
             embeddingPort,
             vectorSearchPort,
@@ -220,7 +222,8 @@ public sealed class SearchDocumentsQueryHandlerTests
             Microsoft.Extensions.Options.Options.Create(new AgenticOptions { MinRelevanceScore = 0.0 }),
             new CorpusScopeGate(tagLookup),
             KnownVocabulary(),
-            NoNamedDocuments());
+            NoNamedDocuments(),
+            NoTitleNamedDocuments());
 
         // Act
         var result = await handler.Handle(
@@ -287,7 +290,8 @@ public sealed class SearchDocumentsQueryHandlerTests
             Microsoft.Extensions.Options.Options.Create(new AgenticOptions { MinRelevanceScore = 0.40 }),
             KnownTags(),
             new CorpusVocabularyGate(vocabularyLookup),
-            NoNamedDocuments());
+            NoNamedDocuments(),
+            NoTitleNamedDocuments());
 
         // Act
         var result = await handler.Handle(
@@ -384,7 +388,8 @@ public sealed class SearchDocumentsQueryHandlerTests
             Microsoft.Extensions.Options.Options.Create(new AgenticOptions { MinRelevanceScore = 0.40 }),
             KnownTags(),
             KnownVocabulary(),
-            new DocumentCodeResolver(codeLookup));
+            new DocumentCodeResolver(codeLookup),
+            NoTitleNamedDocuments());
 
         // Act
         var result = await handler.Handle(
@@ -447,7 +452,8 @@ public sealed class SearchDocumentsQueryHandlerTests
             Microsoft.Extensions.Options.Options.Create(new AgenticOptions { MinRelevanceScore = 0.40 }),
             KnownTags(),
             KnownVocabulary(),
-            new DocumentCodeResolver(codeLookup));
+            new DocumentCodeResolver(codeLookup),
+            NoTitleNamedDocuments());
 
         // Act
         var result = await handler.Handle(
@@ -457,6 +463,15 @@ public sealed class SearchDocumentsQueryHandlerTests
         // Assert
         Assert.False(result.IsRefusal);
         Assert.Equal(otherChunkId, result.Results[0].ChunkId);
+    }
+
+    private static DocumentTitleResolver NoTitleNamedDocuments()
+    {
+        var lookup = Substitute.For<ICorpusDocumentTitleLookup>();
+        lookup
+            .ListReadyAsync(Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<CorpusDocumentTitle>>(Array.Empty<CorpusDocumentTitle>()));
+        return new DocumentTitleResolver(lookup);
     }
 
     private static RetrievedChunk CreateChunk() => new(

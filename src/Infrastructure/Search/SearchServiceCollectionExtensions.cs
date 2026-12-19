@@ -20,6 +20,8 @@ public static class SearchServiceCollectionExtensions
         services.AddScoped<CorpusVocabularyGate>();
         services.AddScoped<ICorpusDocumentCodeLookup, CorpusDocumentCodeLookup>();
         services.AddScoped<DocumentCodeResolver>();
+        services.AddScoped<ICorpusDocumentTitleLookup, CorpusDocumentTitleLookup>();
+        services.AddScoped<DocumentTitleResolver>();
 
         return services;
     }
