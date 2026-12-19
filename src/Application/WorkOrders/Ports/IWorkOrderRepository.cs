@@ -14,6 +14,14 @@ public interface IWorkOrderRepository
     Task<IReadOnlyList<WorkOrder>> GetByStatusAsync(
         WorkOrderStatus status,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Fleet-wide search behind the Manager/Supervisor list: the filters, the page and the total
+    /// count of everything the filters match, so a client can page without a second query.
+    /// </summary>
+    Task<(IReadOnlyList<WorkOrder> Items, int TotalCount)> SearchAsync(
+        WorkOrderSearchCriteria criteria,
+        CancellationToken cancellationToken = default);
     Task AddAsync(WorkOrder workOrder, CancellationToken cancellationToken = default);
     Task AddSafetyPrerequisiteAsync(SafetyPrerequisite prerequisite, CancellationToken cancellationToken = default);
     Task SaveStateTransitionAsync(WorkOrder workOrder, CancellationToken cancellationToken = default);

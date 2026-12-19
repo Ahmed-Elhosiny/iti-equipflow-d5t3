@@ -203,4 +203,32 @@ public class WorkOrder
         _approvalActions.Add(new ApprovalAction(Id, ApprovalActionType.Dispatched, DecisionBy ?? CreatedBy));
         UpdateTimestamp();
     }
+
+    /// <summary>
+    /// Cancels an order that is still in play: PendingApproval (submitted, nobody decided yet) or
+    /// Approved (decided, not yet dispatched). The other statuses are deliberately closed:
+    /// Draft belongs to the person who raised it, Rejected can be edited and resubmitted, Dispatched
+    /// is work in progress that needs a close-out rather than a cancellation, and Cancelled is final.
+    /// </summary>
+    /// <remarks>
+    /// The cancellation is a decision, so it is recorded like one: it becomes the latest decision on
+    /// the order and it adds a Cancelled action to the audit trail. Earlier decisions survive in that
+    /// trail, which is why the fleet view can still find an order by the supervisor who approved it
+    /// before it was cancelled.
+    /// </remarks>
+    public void Cancel(string cancelledByUserId, string? comment = null)
+    {
+        if (Status != WorkOrderStatus.PendingApproval && Status != WorkOrderStatus.Approved)
+            throw new InvalidOperationException($"Only PendingApproval or Approved work orders can be cancelled. Current status: {Status}");
+
+        // Built before anything changes, so an empty actor is rejected while the order is still intact.
+        var cancellation = new ApprovalAction(Id, ApprovalActionType.Cancelled, cancelledByUserId, comment);
+
+        Status = WorkOrderStatus.Cancelled;
+        DecisionBy = cancelledByUserId;
+        DecisionAtUtc = DateTimeOffset.UtcNow;
+        DecisionComment = comment;
+        _approvalActions.Add(cancellation);
+        UpdateTimestamp();
+    }
 }

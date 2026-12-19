@@ -1,4 +1,5 @@
 using EquipFlow.Application.WorkOrders.Ports;
+using EquipFlow.Application.WorkOrders.Queries;
 using EquipFlow.Domain.Entities;
 using EquipFlow.Domain.Enums;
 using System.Reflection;
@@ -55,6 +56,29 @@ public class FakeWorkOrderRepository : IWorkOrderRepository
         return Task.FromResult<IReadOnlyList<WorkOrder>>(results);
     }
 
+    /// <summary>
+    /// The fleet search the handlers call. This fake does not re-implement the filtering; it records
+    /// the criteria it was given and answers with whatever the test staged, so handler tests can
+    /// check validation and mapping and the real filtering is checked against a DbContext.
+    /// </summary>
+    public WorkOrderSearchCriteria? LastSearchCriteria { get; private set; }
+
+    public List<WorkOrder> SearchResults { get; } = new();
+
+    public int? SearchTotalCount { get; set; }
+
+    public Task<(IReadOnlyList<WorkOrder> Items, int TotalCount)> SearchAsync(
+        WorkOrderSearchCriteria criteria,
+        CancellationToken cancellationToken = default)
+    {
+        LastSearchCriteria = criteria;
+
+        IReadOnlyList<WorkOrder> items = SearchResults.ToList();
+        var totalCount = SearchTotalCount ?? items.Count;
+
+        return Task.FromResult((items, totalCount));
+    }
+
     public Task AddAsync(WorkOrder workOrder, CancellationToken cancellationToken = default)
     {
         _workOrders[workOrder.Id] = workOrder;
@@ -85,6 +109,9 @@ public class FakeWorkOrderRepository : IWorkOrderRepository
         _workOrders.Clear();
         _safetyPrerequisites.Clear();
         SaveChangesCalled = false;
+        LastSearchCriteria = null;
+        SearchResults.Clear();
+        SearchTotalCount = null;
     }
 
     public WorkOrder? GetSavedWorkOrder(Guid id) => GetReconstructedWorkOrder(id);

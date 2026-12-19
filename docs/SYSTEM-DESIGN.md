@@ -473,7 +473,9 @@ CREATE INDEX idx_agent_events_timestamp ON agent_events(timestamp);
 |---------|---------------------|-----------------|--------|
 | **Clean Architecture** | Strict layer separation | ✅ 100% implemented | ✅ Complete |
 | **CQRS Pattern** | MediatR commands/queries | ✅ All handlers implemented | ✅ Complete |
-| **Work Order Lifecycle** | Draft → PendingApproval → Approved/Rejected → Dispatched | ✅ Full state machine | ✅ Complete |
+| **Work Order Lifecycle** | Draft → PendingApproval → Approved/Rejected → Dispatched, with Cancelled as the exit from PendingApproval and Approved | ✅ Full state machine | ✅ Complete |
+| **Fleet-wide work order view** | Every user's work orders in one list for Manager and Supervisor (FR-036) | ✅ `GET /api/workorders/fleet`: status, equipment, created-by, decided-by and creation-date filters, paged, newest first | ✅ Complete |
+| **Work order cancellation** | A submitted order that nobody decides has an exit | ✅ Supervisor-only `POST /api/workorders/{id}/cancel` from PendingApproval or Approved, recorded as a `Cancelled` approval action | ✅ Complete |
 | **Safety Prerequisites** | Mandatory/optional gates | ✅ Structural enforcement | ✅ Complete |
 | **Safety step citations** | Every safety prerequisite names the passage it came from, the way diagnostic steps do | ⚠️ `DiagnosticStep` carries an `EvidenceChunkId`; `SafetyPrerequisite` carries only `Description` and `IsMandatory`, so a safety step renders without a passage | ⚠️ In Progress |
 | **Supervisor Approval** | Role-based approval gate | ✅ Audit trail included | ✅ Complete |

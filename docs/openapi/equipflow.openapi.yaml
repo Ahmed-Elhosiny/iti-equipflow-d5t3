@@ -336,6 +336,60 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/WorkOrder' }
 
+  /api/workorders/fleet:
+    get:
+      tags: [WorkOrders]
+      summary: Search work orders across the whole fleet (FR-036)
+      description: |
+        Manager and Supervisor only. Server-side filters and paging over every user's work orders.
+        `createdBy` and `decidedBy` take a user id or `me`; `decidedBy` matches the latest decision
+        and any approval action the user recorded, so an order they approved stays in their view
+        after someone else cancels it. `createdFrom` and `createdTo` take `yyyy-MM-dd` or an ISO 8601
+        timestamp, are inclusive, and a date-only `createdTo` covers the whole day.
+      operationId: searchFleetWorkOrders
+      security:
+        - bearerAuth: [Manager, Supervisor]
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/WorkOrderStatus' }
+        - name: equipment
+          in: query
+          description: Case-insensitive fragment of the equipment name or asset number.
+          schema: { type: string }
+        - name: createdBy
+          in: query
+          description: A user id or `me`.
+          schema: { type: string }
+        - name: createdFrom
+          in: query
+          description: Inclusive lower bound on the creation date.
+          schema: { type: string, example: '2026-12-01' }
+        - name: createdTo
+          in: query
+          description: Inclusive upper bound on the creation date.
+          schema: { type: string, example: '2026-12-19' }
+        - name: decidedBy
+          in: query
+          description: A user id or `me`.
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: One page of matching work orders, newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PagedWorkOrders' }
+        '400':
+          description: A filter, the page or the page size is not valid
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   /api/workorders/{id}:
     get:
       tags: [WorkOrders]
@@ -503,6 +557,38 @@ paths:
           description: Dispatch authorised (Approved → Dispatched)
         '409':
           description: Preconditions not met
+
+  /api/workorders/{id}/cancel:
+    post:
+      tags: [WorkOrders]
+      summary: Cancel a work order that is awaiting or past approval
+      description: |
+        Supervisor only. Allowed from `PendingApproval` (nobody decided it yet) and `Approved`
+        (decided, not yet dispatched). `Draft`, `Rejected`, `Dispatched` and `Cancelled` are refused
+        with 409. The cancellation becomes the latest decision and adds a `Cancelled` approval
+        action, keeping the earlier decisions in the audit trail.
+      operationId: cancelWorkOrder
+      security:
+        - bearerAuth: [Supervisor]
+      parameters:
+        - { $ref: '#/components/parameters/CorrelationId' }
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkOrderCancelRequest' }
+      responses:
+        '204':
+          description: Cancelled and audited
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The work order is not in a status that can be cancelled
 
   /api/budget/me:
     get:
@@ -960,9 +1046,25 @@ components:
         manualRevision: { type: string, nullable: true }
         location: { type: string, nullable: true }
 
+    WorkOrderCancelRequest:
+      type: object
+      properties:
+        comment: { type: string, nullable: true }
+
     WorkOrderStatus:
       type: string
-      enum: [Draft, Submitted, Approved, Rejected, Dispatched]
+      enum: [Draft, PendingApproval, Approved, Rejected, Dispatched, Cancelled]
+
+    PagedWorkOrders:
+      type: object
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/WorkOrder' }
+        page: { type: integer }
+        pageSize: { type: integer }
+        totalCount: { type: integer }
+        totalPages: { type: integer }
 
     WorkOrder:
       type: object
