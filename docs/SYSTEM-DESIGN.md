@@ -78,55 +78,94 @@ EquipFlow uses **Command Query Responsibility Segregation (CQRS)** via MediatR:
 
 ### 3.1 Document Ingestion
 
+There are two ingestion paths and they do not chunk the same way. Both use
+`StructureAwareTextChunker`, which splits on markdown headers first and then packs each block to a
+character budget, but the budget differs.
+
+**Seeded corpus (the path the evaluation measures)**
+
 ```
-Upload PDF/DOCX
+SeedData/*.md (30 documents)
     ↓
-Document Extractor (PdfDocumentExtractor / DocxDocumentExtractor)
+SeedDocumentLoader (front matter parsed into metadata, body kept)
     ↓
-Structure-Aware Chunker (SimpleTextChunker)
-    - Hierarchical chunking by headers/sections
-    - Fixed-size fallback (500 tokens, 50 overlap) for unstructured text
+SeedChunkPlan.Plan(chunker, body, title)
+    - SectionChunkSize = 2,100 characters, SectionOverlap = 100
+    - One markdown section is one chunk: the 30 documents hold 263 sections and the longest
+      is just over 2,000 characters, so every section fits the budget whole
+    - The title page is not stored: it repeats the document's own name and won the lexical
+      match for "How do I replace the mechanical seal on P-101?"
+    - Page numbers are computed before the title page is dropped, so citations still count
+      from page 1
     ↓
-Embedding Generator (OpenAI / Ollama / Mock)
+Embedding Generator (Ollama, mxbai-embed-large, 1024 dimensions)
     ↓
-pgvector Storage (DocumentChunk table)
-    - Embedding vector (1024 dimensions - mxbai-embed-large)
-    - Metadata (equipment_id, document_id, page_number, section)
+pgvector Storage (DocumentChunk table, one row per section)
 ```
 
+**Documents uploaded through the API**
+
+`IngestDocumentCommandHandler` calls the chunker with its defaults: 500 **characters**, 50 overlap.
+The unit there is a character window inside a section, not a whole section. This is a real asymmetry:
+an uploaded copy of a seed document is chunked differently from the seeded one, and the evaluation
+numbers in `docs/EVALUATION.md` describe the seeded path only. It is recorded in the gap table below
+rather than papered over.
+
 **ADR-002: Structure-Aware Chunking**
-- **Decision:** Hierarchical chunking based on document structure (headers, numbered lists)
-- **Rationale:** Preserves context of safety procedures and SOPs
-- **Fallback:** Fixed-size chunking (500 tokens, 50 overlap) for unstructured text
+- **Decision:** Split on document structure (headers, numbered lists) and pack each block to a
+  character budget
+- **Rationale:** Preserves the sequence of safety procedures and SOPs; the six-step lockout sequence
+  returns as a sequence rather than as three fragments
+- **Seed budget:** 2,100 characters, which makes one section one chunk for this corpus
+- **Upload budget:** the chunker default of 500 characters with 50 overlap
 
 ### 3.2 Hybrid Retrieval (ADR-005)
 
-EquipFlow uses **Reciprocal Rank Fusion (RRF, k=60)** to combine two retrieval strategies:
+Retrieval runs in a fixed order, and two of the five steps can refuse the question before any model
+call. The order is the design: a relevance score cannot tell an unrelated question from a well
+matched one, so the questions that should never reach the model are settled before scoring.
 
 ```
-User Query
+Question
     ↓
-Query Embedding (OpenAI / Ollama / Mock)
+[1] Absent-equipment gate ......... refuses if the question names a machine tag no document mentions
+    ↓                              (from the question and the corpus, no score consulted)
+[2] Out-of-corpus vocabulary gate . refuses if the question shares no content word with the corpus,
+    ↓                              or carries a corpus-unknown word with too few shared words
+    ↓                              to carry a subject
+[3] Document naming ............... a code ("LOTO-001") or >= 80% coverage of a title's content words
+    ↓                              (titles of 3+ words) makes that document lead
+    ↓                              its sections are read in written order, up to TopK-2 sections
+    ↓                              and a 10,000 character ceiling, with no relevance score
+[4] Fused retrieval ............... vector (pgvector cosine) + keyword (Postgres FTS, english config)
+    ↓                              fused by Reciprocal Rank Fusion (k=60)
+    ↓                              a candidate joins only if its normalised fused score
+    ↓                              reaches MinRelevanceScore
+[5] Follow-up retry ............... a follow-up that retrieves nothing is retried with the previous
+                                   question's words, except after an out-of-corpus refusal
     ↓
-┌─────────────────────────────────────┐
-│  Parallel Execution                 │
-│  ├─ Vector Search (pgvector cosine) │
-│  └─ Keyword Search (PostgreSQL FTS) │
-└─────────────────────────────────────┘
-    ↓
-Reciprocal Rank Fusion (RRF, k=60)
-    ↓
-Optional Re-Ranker (cross-encoder, deferred)
-    ↓
-Metadata Filtering (equipment, line, version)
-    ↓
-Top-K Results with Citations
+Top-K sections with citations
 ```
 
-**Why Hybrid Retrieval?**
+**Why hybrid retrieval?**
 - **Vector search** captures semantic similarity (e.g., "overheating" → "high temperature")
-- **Keyword search** captures exact identifiers (e.g., "P-101", "CV-204")
-- **RRF** combines both signals robustly, avoiding the "winner-takes-all" problem
+- **Keyword search** captures exact identifiers (e.g., "P-101", "CV-204") and runs with the Postgres
+  `english` configuration, so stopwords are dropped and terms are stemmed
+- **RRF** combines both signals, avoiding the "winner-takes-all" problem
+
+**Why document order rather than ranking for a named document.** Ranking the sections of a named
+document by how many of the question's words each contains put the seal procedure's removal and
+installation sections seventh and eighth of twelve, because every section of that document contains
+the word "seal". Reading the document in written order is what makes "how do I replace the mechanical
+seal" return the procedure.
+
+**The two thresholds, and what the floor means.** `MinRelevanceScore` is 0.60 in `appsettings.json`
+and 0.40 in `appsettings.Development.json`. Fusion normalises so that a passage both retrievers found
+can score up to 1.0 and a passage only one of them found caps at 0.5. At 0.60 only agreed passages
+clear the floor; at 0.40 a single-retriever passage can also clear it. The measured run in
+`docs/EVALUATION.md` used 0.40. The same 46 cases have not been run at 0.60.
+
+An optional cross-encoder re-ranker is deferred and not wired in (see section 9).
 
 ### 3.3 Citation Generation
 
@@ -141,6 +180,12 @@ record Citation(
 ```
 
 Citations flow through the entire pipeline and are included in every agent response, satisfying **FR-015** (Citation Requirement) and the ITI Brief's groundedness requirement.
+
+Diagnostic steps carry the passage they came from: `DiagnosticStep(Description, EvidenceChunkId)` is
+resolved server-side against the retrieved evidence, so a step on screen names its manual, section and
+page. Safety prerequisites do not: `SafetyPrerequisite(Description, IsMandatory)` has no evidence
+field, so a safety step renders without a passage while every diagnostic step beside it has one. That
+is a known gap and it is the first row under "In Progress" in the gap table.
 
 ---
 
@@ -443,6 +488,10 @@ CREATE INDEX idx_agent_events_timestamp ON agent_events(timestamp);
 | **OpenTelemetry** | Distributed tracing | ❌ Not implemented | 🔜 Deferred |
 | **Docker Compose** | Local runtime + seed | ✅ 100% implemented | ✅ Complete |
 | **Documentation** | BRD, SDD, Security, Eval | ✅ 80% complete | ⚠️ In Progress |
+| **Chunking parity** | The same document chunks the same way whether it is seeded or uploaded | ⚠️ Seeded documents use `SeedChunkPlan` at 2,100 characters so one section is one chunk; uploads through `IngestDocumentCommandHandler` use the chunker default of 500 characters with 50 overlap | ⚠️ In Progress |
+| **Production threshold measured** | The golden set run at the production `MinRelevanceScore` of 0.60 | ⚠️ Every recorded run used the Development value of 0.40, where a single-retriever passage can clear the floor; no 0.60 run exists | ⚠️ In Progress |
+| **Working fallback through compose** | A real fallback provider behind Ollama in the container stack | ⚠️ `docker-compose.yml` sets `Llm__FallbackProvider` to `Mock`, whose completion the ask endpoint refuses with 503; the fallback is only real when it is a configured real provider | ⚠️ In Progress |
+| **Streaming call deadline** | The per-attempt deadline covers every model call | ⚠️ It wraps `CompleteAsync` only; `StreamAsync` has no deadline. Nothing calls it today, so the defect is latent | 🔜 Deferred |
 
 ---
 
