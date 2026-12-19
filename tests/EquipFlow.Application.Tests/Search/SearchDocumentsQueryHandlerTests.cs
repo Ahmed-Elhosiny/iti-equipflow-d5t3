@@ -256,9 +256,10 @@ public sealed class SearchDocumentsQueryHandlerTests
     private static CorpusVocabularyGate KnownVocabulary()
     {
         var lookup = Substitute.For<ICorpusVocabularyLookup>();
+        lookup.CountDocumentsAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult(30));
         lookup
-            .AnyTermKnownAsync(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult(true));
+            .CountDocumentsContainingAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(10));
         return new CorpusVocabularyGate(lookup);
     }
 
@@ -270,9 +271,10 @@ public sealed class SearchDocumentsQueryHandlerTests
         var vectorSearchPort = Substitute.For<IVectorSearchPort>();
         var keywordSearchPort = Substitute.For<IKeywordSearchPort>();
         var vocabularyLookup = Substitute.For<ICorpusVocabularyLookup>();
+        vocabularyLookup.CountDocumentsAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult(30));
         vocabularyLookup
-            .AnyTermKnownAsync(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult(false));
+            .CountDocumentsContainingAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(0));
 
         var handler = new SearchDocumentsQueryHandler(
             embeddingPort,
@@ -294,9 +296,11 @@ public sealed class SearchDocumentsQueryHandlerTests
         Assert.Empty(result.Results);
         Assert.Contains("bake", result.RefusalReason);
         Assert.Contains("cake", result.RefusalReason);
-        await vocabularyLookup.Received(1).AnyTermKnownAsync(
-            Arg.Is<IReadOnlyCollection<string>>(terms =>
-                terms.SequenceEqual(new[] { "bake", "cake" })),
+        await vocabularyLookup.Received(1).CountDocumentsContainingAsync(
+            "bake",
+            Arg.Any<CancellationToken>());
+        await vocabularyLookup.Received(1).CountDocumentsContainingAsync(
+            "cake",
             Arg.Any<CancellationToken>());
         // Nothing is embedded and nothing is retrieved: the refusal happens before the vector call,
         // which is what makes it independent of the score.
