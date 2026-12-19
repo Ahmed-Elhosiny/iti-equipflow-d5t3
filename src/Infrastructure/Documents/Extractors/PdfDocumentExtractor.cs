@@ -1,4 +1,3 @@
-using System.Text;
 using EquipFlow.Application.Ports;
 using UglyToad.PdfPig;
 
@@ -6,7 +5,7 @@ namespace EquipFlow.Infrastructure.Documents.Extractors;
 
 public sealed class PdfDocumentExtractor : IDocumentExtractor
 {
-    public async Task<string> ExtractTextAsync(
+    public async Task<ExtractedDocument> ExtractAsync(
         Stream fileStream,
         string fileName,
         CancellationToken cancellationToken)
@@ -30,20 +29,18 @@ public sealed class PdfDocumentExtractor : IDocumentExtractor
             documentStream.Position = 0;
 
             using var pdfDocument = PdfDocument.Open(documentStream);
-            var text = new StringBuilder();
+
+            // Page by page, because the page is what a citation promises and what the manager is
+            // shown. Joining the pages into one string loses the only place the number exists.
+            var pages = new List<ExtractedPage>();
 
             foreach (var page in pdfDocument.GetPages())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (text.Length > 0)
-                {
-                    text.AppendLine();
-                }
-
-                text.Append(page.Text);
+                pages.Add(new ExtractedPage(page.Number, page.Text));
             }
 
-            return text.ToString();
+            return new ExtractedDocument(pages);
         }
         catch (OperationCanceledException)
         {
