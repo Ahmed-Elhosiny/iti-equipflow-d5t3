@@ -63,6 +63,11 @@ PPE paragraph without the sequence it belongs to.
 of overlap. The 30 seed documents hold 263 sections, median 877 characters and longest 2,023, so
 every section fits whole. That makes the retrieval unit the answer unit.
 
+The seed path got this first and the upload path did not, which is the second half of the mistake: the
+manager upload kept the chunker's default window over text whose line breaks had been flattened away,
+so an uploaded document had no sections at all, whatever the seed corpus did. Both paths now go
+through one plan, `DocumentChunkPlan`, which is what stops the two from drifting apart again.
+
 **The design consequence:** the chunk size is a property of the corpus, not a constant to copy. 2,100
 was chosen because the longest section in this corpus is 2,023. A corpus with longer sections needs a
 plan that keeps sections whole at a larger budget, or an explicit split at step boundaries.
@@ -109,16 +114,23 @@ reviewed by reading it.
 
 **The mistake:** configuring a fallback provider and assuming a fallback happens.
 
-**What it looks like here:** `docker-compose.yml` sets `Llm__FallbackProvider` to `Mock`. The chain
-through compose is therefore Ollama then Mock. A Mock completion is rejected by the ask endpoint with
-a 503 rather than served, so if Ollama fails through compose the request fails. Disable the Mock
-instead and the provider factory throws before the chain's own retry loop begins, which fails the
-request too.
+**What it looked like here:** `docker-compose.yml` set `Llm__FallbackProvider` to `Mock`, so the chain
+through compose was Ollama then Mock. The mock is disabled in that stack, so the provider factory
+threw before the chain's own retry loop began, and a hiccup in Ollama came back as a 503 with nothing
+said about why. The fallback was never reachable and the configuration said otherwise.
 
-**The lesson:** a fallback is only real when the fallback is a configured real provider. A test that
-asserts the fallback is configured is not a test that a fallback happens, and the only honest
-description is the one in section 10 of the evaluation report: "Ollama with a fallback" describes the
-local development configuration, not the container stack.
+**What changed:** the api service now sets `Llm__FallbackProvider` to empty, so the chain is Ollama
+alone. The other obvious fix, naming Ollama as Ollama's fallback, buys nothing either: the selection
+code drops a fallback that repeats the primary. A real fallback needs a second provider that can
+really answer, a hosted key or a second endpoint, and until the stack has one, saying so plainly beats
+a name that cannot serve.
+
+**The lesson:** a fallback that cannot answer is worse than none. It makes the chain look configured
+while a failure is still a failure, and it hides the one thing an operator needs to know, which is
+that the stack has one provider and no second chance. A test that asserts the fallback is configured
+is not a test that a fallback happens, and the honest description is the one in section 10 of the
+evaluation report, where "Ollama with a fallback" is the local development configuration and not the
+container stack.
 
 ## 7. A refusal that is a list of possibilities
 
