@@ -22,6 +22,7 @@ public static class SearchServiceCollectionExtensions
         services.AddScoped<DocumentCodeResolver>();
         services.AddScoped<ICorpusDocumentTitleLookup, CorpusDocumentTitleLookup>();
         services.AddScoped<DocumentTitleResolver>();
+        services.AddScoped<IDocumentSectionReader, DocumentSectionReader>();
 
         return services;
     }
