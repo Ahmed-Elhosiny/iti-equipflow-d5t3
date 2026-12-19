@@ -15,6 +15,13 @@ public sealed class SearchDocumentsQueryHandler
     private const string RefusalReason =
         "No sufficiently relevant documents found for the given query.";
 
+    /// <summary>
+    /// How many passages the named document contributes ahead of everything else. Enough to carry
+    /// a procedure's steps and its safety requirements, few enough that the rest of the corpus is
+    /// still in front of the model.
+    /// </summary>
+    private const int MaxNamedDocumentPassages = 3;
+
     private readonly IEmbeddingPort _embeddingPort;
     private readonly IVectorSearchPort _vectorSearchPort;
     private readonly IKeywordSearchPort _keywordSearchPort;
@@ -22,6 +29,7 @@ public sealed class SearchDocumentsQueryHandler
     private readonly IRerankerPort? _rerankerPort;
     private readonly CorpusScopeGate _scopeGate;
     private readonly CorpusVocabularyGate _vocabularyGate;
+    private readonly DocumentCodeResolver _codeResolver;
     private readonly double _relevanceThreshold;
 
     public SearchDocumentsQueryHandler(
@@ -32,6 +40,7 @@ public sealed class SearchDocumentsQueryHandler
         IOptions<AgenticOptions> options,
         CorpusScopeGate scopeGate,
         CorpusVocabularyGate vocabularyGate,
+        DocumentCodeResolver codeResolver,
         IRerankerPort? rerankerPort = null)
     {
         _embeddingPort = embeddingPort;
@@ -41,6 +50,7 @@ public sealed class SearchDocumentsQueryHandler
         _rerankerPort = rerankerPort;
         _scopeGate = scopeGate;
         _vocabularyGate = vocabularyGate;
+        _codeResolver = codeResolver;
         _relevanceThreshold = options.Value.MinRelevanceScore;
     }
 
@@ -74,6 +84,13 @@ public sealed class SearchDocumentsQueryHandler
                 RefusalKind.OutOfCorpus);
         }
 
+        // A document code the reader typed is an instruction about where to look, so that document
+        // leads. Only a code that identifies exactly one document counts; an equipment tag names a
+        // machine and spans several, so it is left to the equipment filter and to retrieval.
+        var namedDocumentIds = await _codeResolver.ResolveAsync(
+            request.QueryText,
+            cancellationToken);
+
         var query = SearchQuery.Create(request.QueryText, request.TopK, request.Filters);
         var embeddings = await _embeddingPort.GenerateEmbeddingsAsync(
             [request.QueryText],
@@ -106,8 +123,45 @@ public sealed class SearchDocumentsQueryHandler
                 cancellationToken);
         }
 
-        var relevantCandidates = candidates
-            .Where(candidate => candidate.Score >= _relevanceThreshold)
+        // The named document leads. Its passages are ranked inside that document by any term of the
+        // question rather than by all of them, because a question written the way a person speaks
+        // it matches no chunk anywhere under AND semantics, which is how a boiler or a pump
+        // schedule ends up quoting an answer to a question about the lockout procedure.
+        var leading = new List<RetrievedChunk>();
+        if (namedDocumentIds.Count > 0)
+        {
+            var terms = ContentTermExtractor.Extract(request.QueryText);
+            foreach (var documentId in namedDocumentIds)
+            {
+                var within = await _keywordSearchPort.SearchWithinDocumentsAsync(
+                    terms,
+                    new[] { documentId },
+                    MaxNamedDocumentPassages,
+                    cancellationToken);
+
+                foreach (var chunk in within)
+                {
+                    if (leading.Any(existing => existing.ChunkId == chunk.ChunkId))
+                    {
+                        continue;
+                    }
+
+                    // A passage the fused retrieval already found keeps its fused score; the score
+                    // on screen stays the number retrieval actually produced.
+                    var fused = candidates.FirstOrDefault(candidate => candidate.ChunkId == chunk.ChunkId);
+                    leading.Add(fused ?? chunk);
+                }
+            }
+
+            leading = leading.Take(MaxNamedDocumentPassages).ToList();
+        }
+
+        var leadingIds = leading.Select(chunk => chunk.ChunkId).ToHashSet();
+
+        var relevantCandidates = leading
+            .Concat(candidates.Where(candidate =>
+                !leadingIds.Contains(candidate.ChunkId)
+                && candidate.Score >= _relevanceThreshold))
             .Take(request.TopK)
             .ToList();
 
