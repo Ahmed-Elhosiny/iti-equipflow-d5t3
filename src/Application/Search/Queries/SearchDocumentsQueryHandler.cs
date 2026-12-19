@@ -16,11 +16,13 @@ public sealed class SearchDocumentsQueryHandler
         "No sufficiently relevant documents found for the given query.";
 
     /// <summary>
-    /// How many passages the named document contributes ahead of everything else. Enough to carry
-    /// a procedure's steps and its safety requirements, few enough that the rest of the corpus is
-    /// still in front of the model.
+    /// How many sections the named document contributes ahead of everything else. Five, because a
+    /// question can need two sections of one document and the pass can only offer what it finds:
+    /// "What steps and PPE does LOTO-001 require before I open a pump?" needs section 4 (PPE) and
+    /// section 5 (the six steps), and four of that document's ten sections match any of the
+    /// question's words. A cap of three would have been a coin toss between them.
     /// </summary>
-    private const int MaxNamedDocumentPassages = 3;
+    private const int MaxNamedDocumentPassages = 5;
 
     private readonly IEmbeddingPort _embeddingPort;
     private readonly IVectorSearchPort _vectorSearchPort;
@@ -182,4 +184,4 @@ public sealed class SearchDocumentsQueryHandler
 
         return SearchDocumentsQueryResult.Success(results);
     }
-}
+    }
