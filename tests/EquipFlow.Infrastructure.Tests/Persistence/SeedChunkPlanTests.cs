@@ -100,4 +100,26 @@ public sealed class SeedChunkPlanTests
         Assert.Equal(2, planned[0].PageNumber);
         Assert.DoesNotContain(planned, entry => entry.Chunk.Text.Contains("Synthetic sample"));
     }
+    [Fact]
+    public void Chunker_EmitsOneChunkForABlockThatFits()
+    {
+        // The block ends with a sentence followed by a marker character, which used to make the
+        // chunker emit the text up to the terminator and then a second overlap-tail chunk.
+        var chunks = new StructureAwareTextChunker().ChunkText("## 1. Scope\n\nDo the thing.*");
+
+        var only = Assert.Single(chunks);
+        Assert.Equal("1. Scope", only.Section);
+        Assert.EndsWith("Do the thing.*", only.Text);
+    }
+
+    [Fact]
+    public void Chunker_StillSplitsABlockLargerThanTheBudget()
+    {
+        var body = "## 1. Long section\n\n" + string.Join(" ", Enumerable.Repeat("A sentence about the pump.", 40));
+
+        var chunks = new StructureAwareTextChunker().ChunkText(body, maxChunkSize: 200, overlap: 20);
+
+        Assert.True(chunks.Count > 1);
+        Assert.All(chunks, chunk => Assert.True(chunk.Text.Length <= 200 + "[Section: 1. Long section]\n".Length));
+    }
 }
