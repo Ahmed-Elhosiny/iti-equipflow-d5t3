@@ -322,6 +322,41 @@ public sealed class ChatAskEndpointTests
     }
 
     [Fact]
+    public async Task Ask_DoesNotRetryAnOutOfCorpusQuestionWithThePreviousQuestionsWords()
+    {
+        // The bypass this guards: the retry sends "<previous question> <this question>", and that
+        // concatenation passes the vocabulary gate on the previous question's words. If the retry
+        // runs for an out-of-corpus question, the earlier question's answer is quoted as this one's.
+        using var factory = new ChatAskWebApplicationFactory();
+        factory.SeedMessage("user", "Why does the pump vibrate?");
+        factory.SeedMessage("assistant", "Because of bearing wear.");
+        factory.SearchHandler = query => query.QueryText.Contains("pump", StringComparison.OrdinalIgnoreCase)
+            ? SearchDocumentsQueryResult.Success([CreatePassage("Pump Maintenance Manual", "Vibration", 4)])
+            : SearchDocumentsQueryResult.Refused(
+                "Checked the question's content words (bake, cake) against the plant documents: none of them "
+                + "appears in any indexed document. The question is outside what this corpus covers, so it is "
+                + "refused rather than answered from an unrelated passage.",
+                RefusalKind.OutOfCorpus);
+        using var client = factory.CreateClient();
+
+        using var request = CreateRequest("How to bake a cake?", ConversationId);
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<AskResponse>();
+        body!.IsRefusal.Should().BeTrue();
+        body.RefusalReason.Should().Contain("outside what this corpus covers");
+        body.Citations.Should().BeEmpty();
+
+        var searches = factory.Sender.ReceivedCalls()
+            .Select(call => call.GetArguments().FirstOrDefault())
+            .OfType<SearchDocumentsQuery>()
+            .Select(query => query.QueryText)
+            .ToArray();
+        searches.Should().Equal("How to bake a cake?");
+    }
+
+    [Fact]
     public async Task Ask_WithConversationOwnedByAnotherUser_ReturnsNotFound()
     {
         using var factory = new ChatAskWebApplicationFactory
@@ -534,6 +569,12 @@ public sealed class ChatAskWebApplicationFactory : WebApplicationFactory<Program
 
     public IReadOnlyList<SearchResult>? SearchResults { get; set; }
 
+    /// <summary>
+    /// Answers a search directly when set, so a test can make one question out-of-corpus and the
+    /// concatenation of it with the previous question in-corpus.
+    /// </summary>
+    public Func<SearchDocumentsQuery, SearchDocumentsQueryResult>? SearchHandler { get; set; }
+
     public ISender Sender => sender;
 
     public ILLMProvider ModelProvider => modelProvider;
@@ -556,6 +597,11 @@ public sealed class ChatAskWebApplicationFactory : WebApplicationFactory<Program
                 if (FailSearch)
                 {
                     throw new HttpRequestException("Search provider unavailable.");
+                }
+
+                if (SearchHandler is not null)
+                {
+                    return SearchHandler(call.Arg<SearchDocumentsQuery>());
                 }
 
                 return call.Arg<SearchDocumentsQuery>().QueryText is "uncovered question" or "and what about the seal?"
