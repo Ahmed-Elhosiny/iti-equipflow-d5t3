@@ -5,7 +5,7 @@ namespace EquipFlow.Infrastructure.Documents.Extractors;
 
 public sealed class DocxDocumentExtractor : IDocumentExtractor
 {
-    public async Task<string> ExtractTextAsync(
+    public async Task<ExtractedDocument> ExtractAsync(
         Stream fileStream,
         string fileName,
         CancellationToken cancellationToken)
@@ -23,7 +23,12 @@ public sealed class DocxDocumentExtractor : IDocumentExtractor
             documentStream.Position = 0;
 
             using var document = WordprocessingDocument.Open(documentStream, false);
-            return document.MainDocumentPart?.Document?.Body?.InnerText ?? string.Empty;
+            var text = document.MainDocumentPart?.Document?.Body?.InnerText ?? string.Empty;
+
+            // A DOCX carries no page numbers; the pagination happens when Word lays it out. One page
+            // with no number is the honest answer, and it is why a citation from a DOCX has no page
+            // rather than a page that was never in the file.
+            return new ExtractedDocument([new ExtractedPage(null, text)]);
         }
         catch (OperationCanceledException)
         {
