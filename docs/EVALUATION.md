@@ -146,7 +146,7 @@ single-retriever passage can also clear it. This run used the Development config
 
 A prompt revision (v3) was tried on the same 37 answer cases, aimed at answers that were being cut at
 the token limit before they reached their `Sources:` line. Measured against the run in
-`eval/results/2026-12-19.json`, it cost 15 citations and 13 grounded answers on those cases. The
+`eval/results/2026-12-19.json`, it cost 16 citations and 14 grounded answers on those cases. The
 counts behind both figures, case by case, are in `eval/results/2026-12-19-prompt-v3.json`; read them
 there rather than from this paragraph.
 
