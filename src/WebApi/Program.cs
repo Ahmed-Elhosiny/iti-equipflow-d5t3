@@ -233,6 +233,8 @@ builder.Services.AddScoped<ILLMProvider>(serviceProvider =>
         serviceProvider.GetRequiredService<EquipFlow.Application.Ports.LLM.ILLMProviderFactory>(),
         providerChain,
         serviceProvider.GetRequiredService<IOptions<AgenticOptions>>(),
+        serviceProvider.GetRequiredService<IOptions<EquipFlow.Application.Options.OllamaOptions>>(),
+        serviceProvider.GetRequiredService<IOptions<EquipFlow.Application.Options.LlmOptions>>(),
         serviceProvider.GetRequiredService<ILogger<ConfiguredLlmProvider>>()));
 
 builder.Services.AddScoped<EquipFlow.Application.Ports.LLM.ILLMGenerationPort>(serviceProvider =>
@@ -383,10 +385,20 @@ file sealed class ConfiguredLlmProvider(
     EquipFlow.Application.Ports.LLM.ILLMProviderFactory providerFactory,
     IReadOnlyList<string> providerChain,
     IOptions<AgenticOptions> agenticOptions,
+    IOptions<EquipFlow.Application.Options.OllamaOptions> ollamaOptions,
+    IOptions<EquipFlow.Application.Options.LlmOptions> llmOptions,
     ILogger<ConfiguredLlmProvider> logger) : ILLMProvider
 {
     private readonly int _maxLlmRetries = agenticOptions.Value.MaxLlmRetries;
     private readonly int _baseDelayMs = agenticOptions.Value.LlmRetryBaseDelayMs;
+    private readonly EquipFlow.Application.Options.OllamaOptions _ollama = ollamaOptions.Value;
+
+    /// <summary>
+    /// How long one attempt may take. Per attempt, so every retry and every provider in the chain
+    /// gets this long, and a hung provider cannot hold the whole ask.
+    /// </summary>
+    private readonly TimeSpan _attemptTimeout =
+        TimeSpan.FromSeconds(Math.Max(1, llmOptions.Value.RequestTimeoutSeconds));
 
     public async Task<CompletionResult> CompleteAsync(
         CompletionRequest request,
@@ -403,13 +415,17 @@ file sealed class ConfiguredLlmProvider(
         foreach (var providerName in providerChain)
         {
             var generationPort = providerFactory.GetProvider(providerName);
-            var llmRequest = BuildRequest(request);
+            var llmRequest = BuildRequest(request, providerName);
 
             for (int attempt = 0; attempt <= _maxLlmRetries; attempt++)
             {
                 try
                 {
-                    var result = await generationPort.CompleteAsync(llmRequest, cancellationToken);
+                    var result = await CompleteWithinDeadlineAsync(
+                        generationPort,
+                        llmRequest,
+                        providerName,
+                        cancellationToken);
 
                     return new CompletionResult(
                         result.Content ?? string.Empty,
@@ -458,7 +474,7 @@ file sealed class ConfiguredLlmProvider(
         foreach (var providerName in providerChain)
         {
             var generationPort = providerFactory.GetProvider(providerName);
-            var llmRequest = BuildRequest(request);
+            var llmRequest = BuildRequest(request, providerName);
             IAsyncEnumerable<EquipFlow.Application.Ports.LLM.LLMStreamChunk>? stream = null;
 
             for (int attempt = 0; attempt <= _maxLlmRetries; attempt++)
@@ -496,6 +512,38 @@ file sealed class ConfiguredLlmProvider(
         }
 
         throw new InvalidOperationException("All LLM providers in the fallback chain failed.", lastException);
+    }
+
+    /// <summary>
+    /// Calls one provider, and turns the attempt's own deadline into a failure the chain can act on.
+    /// </summary>
+    /// <remarks>
+    /// The deadline cancels the attempt, not the request: the caller's token is linked in so a
+    /// client that disconnects still cancels everything, and a cancellation that comes from the
+    /// deadline is rethrown as <see cref="TimeoutException"/>, which <see cref="IsTransient"/>
+    /// already treats the same way as a 503. Without the conversion the deadline would surface as
+    /// an <see cref="OperationCanceledException"/> and read as the caller giving up, so it would
+    /// neither be retried nor handed to the next provider.
+    /// </remarks>
+    private async Task<EquipFlow.Application.Ports.LLM.LLMResult> CompleteWithinDeadlineAsync(
+        EquipFlow.Application.Ports.LLM.ILLMGenerationPort generationPort,
+        EquipFlow.Application.Ports.LLM.LLMRequest llmRequest,
+        string providerName,
+        CancellationToken cancellationToken)
+    {
+        using var attemptDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        attemptDeadline.CancelAfter(_attemptTimeout);
+
+        try
+        {
+            return await generationPort.CompleteAsync(llmRequest, attemptDeadline.Token);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException(
+                $"{providerName} did not answer within {_attemptTimeout.TotalSeconds:F0} seconds.",
+                exception);
+        }
     }
 
     /// <summary>
@@ -563,8 +611,18 @@ file sealed class ConfiguredLlmProvider(
         CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("Tools are dispatched by IToolDispatcher.");
 
-    private static EquipFlow.Application.Ports.LLM.LLMRequest BuildRequest(
-        CompletionRequest request)
+    /// <summary>
+    /// Builds the request one provider receives.
+    /// </summary>
+    /// <remarks>
+    /// The model is resolved per provider: the OpenAI hop keeps whatever the request named (the
+    /// proxy's "auto"), and the Ollama hop is asked for the model Ollama is configured to serve.
+    /// One request model sent to both hops meant a fallback asked Ollama for a model it does not
+    /// have, answered 404, and failed the ask instead of answering it.
+    /// </remarks>
+    private EquipFlow.Application.Ports.LLM.LLMRequest BuildRequest(
+        CompletionRequest request,
+        string providerName)
     {
         var messages = new List<EquipFlow.Application.Ports.LLM.ChatMessage>();
         if (!string.IsNullOrWhiteSpace(request.SystemPrompt))
@@ -591,6 +649,12 @@ file sealed class ConfiguredLlmProvider(
             request.Temperature,
             request.MaxTokens,
             request.ReservationId,
-            request.Model);
+            ResolveModel(providerName, request.Model));
     }
+
+    private string? ResolveModel(string providerName, string? requestedModel) =>
+        string.Equals(providerName, LlmProviderSelection.OllamaProviderKey, StringComparison.OrdinalIgnoreCase)
+        && !string.IsNullOrWhiteSpace(_ollama.Model)
+            ? _ollama.Model
+            : requestedModel;
 }

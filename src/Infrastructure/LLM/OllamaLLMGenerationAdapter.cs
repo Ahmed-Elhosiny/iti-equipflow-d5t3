@@ -63,9 +63,18 @@ public sealed class OllamaLLMGenerationAdapter : ILLMGenerationPort
             ["messages"] = messages,
             ["stream"] = false
         };
+        var generationOptions = new Dictionary<string, object?>();
         if (request.MaxTokens is > 0)
         {
-            payload["options"] = new { num_predict = request.MaxTokens.Value };
+            generationOptions["num_predict"] = request.MaxTokens.Value;
+        }
+        if (_options.Value.ContextWindow > 0)
+        {
+            generationOptions["num_ctx"] = _options.Value.ContextWindow;
+        }
+        if (generationOptions.Count > 0)
+        {
+            payload["options"] = generationOptions;
         }
         if (request.Tools is { Count: > 0 } tools)
         {
@@ -117,7 +126,12 @@ public sealed class OllamaLLMGenerationAdapter : ILLMGenerationPort
             return new LLMResult(
                 result.Message.Content,
                 toolCalls,
-                toolCalls is not null ? "tool_calls" : "stop",
+                // Ollama reports "length" when num_predict cut the generation. Passing that through
+                // is what lets the ask endpoint tell a cut answer from a complete one; it used to
+                // say "stop" for both, so a truncated answer looked finished.
+                toolCalls is not null
+                    ? "tool_calls"
+                    : string.IsNullOrWhiteSpace(result.DoneReason) ? "stop" : result.DoneReason,
                 result.PromptEvalCount,
                 result.EvalCount,
                 TokenUsage.FromActual(result.PromptEvalCount, result.EvalCount),
@@ -158,9 +172,18 @@ public sealed class OllamaLLMGenerationAdapter : ILLMGenerationPort
             }),
             ["stream"] = true
         };
+        var generationOptions = new Dictionary<string, object?>();
         if (request.MaxTokens is > 0)
         {
-            payload["options"] = new { num_predict = request.MaxTokens.Value };
+            generationOptions["num_predict"] = request.MaxTokens.Value;
+        }
+        if (_options.Value.ContextWindow > 0)
+        {
+            generationOptions["num_ctx"] = _options.Value.ContextWindow;
+        }
+        if (generationOptions.Count > 0)
+        {
+            payload["options"] = generationOptions;
         }
 
         HttpResponseMessage response;
@@ -280,7 +303,8 @@ public sealed class OllamaLLMGenerationAdapter : ILLMGenerationPort
      private sealed record OllamaChatResponse(
         [property: JsonPropertyName("message")] OllamaMessage? Message,
         [property: JsonPropertyName("prompt_eval_count")] int PromptEvalCount,
-        [property: JsonPropertyName("eval_count")] int EvalCount);
+        [property: JsonPropertyName("eval_count")] int EvalCount,
+        [property: JsonPropertyName("done_reason")] string? DoneReason);
 
     private sealed record OllamaToolCall(
         [property: JsonPropertyName("function")] OllamaFunctionCall? Function);

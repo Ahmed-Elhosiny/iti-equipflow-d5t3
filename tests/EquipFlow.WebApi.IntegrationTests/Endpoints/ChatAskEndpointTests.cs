@@ -27,6 +27,32 @@ public sealed class ChatAskEndpointTests
     private static readonly Guid ConversationId = Guid.Parse("33333333-3333-3333-3333-333333333333");
 
     [Fact]
+    public async Task Ask_WhenTheAnswerIsCutByTheTokenLimit_RetriesAndReturnsACitedAnswer()
+    {
+        const string question = "How do I replace the mechanical seal on P-101?";
+        using var factory = new ChatAskWebApplicationFactory
+        {
+            TruncateFirstCompletion = true,
+            CompletionText = "Isolate and lock out, then set the seal to the 32.0 mm dimension.\nSources: 1"
+        };
+        using var client = factory.CreateClient();
+        using var request = CreateRequest(question);
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<AskResponse>();
+        body!.Answer.Should().Contain("32.0 mm");
+        body.Citations.Should().NotBeEmpty();
+        await factory.ModelProvider.Received(2).CompleteAsync(
+            Arg.Any<CompletionRequest>(),
+            Arg.Any<CancellationToken>());
+        await factory.ModelProvider.Received(1).CompleteAsync(
+            Arg.Is<CompletionRequest>(completion => completion.MaxTokens == 2400),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Ask_WithRelevantPassages_ReturnsAnswerAndPersistsCitationsAndMessages()
     {
         const string question = "How do I service the hydraulic pump and inspect the return filter safely?";
@@ -78,7 +104,9 @@ public sealed class ChatAskEndpointTests
         completion.SystemPrompt.Should().Contain("passages");
         completion.SystemPrompt.Should().Contain("general knowledge");
         completion.ReservationId.Should().NotBeNullOrWhiteSpace();
-        completion.MaxTokens.Should().Be(512);
+        // Was pinned to the literal 512, which is the budget that cut a procedure answer off
+        // mid-removal. The budget is now configured (Agentic:MaxAnswerTokens) and 1200 is its value.
+        completion.MaxTokens.Should().Be(1200);
     }
 
     [Fact]
@@ -567,6 +595,14 @@ public sealed class ChatAskWebApplicationFactory : WebApplicationFactory<Program
 
     public string? CompletionText { get; set; }
 
+    /// <summary>
+    /// Makes the first completion come back cut by the token limit, the way a long procedure answer
+    /// did at a 512-token budget.
+    /// </summary>
+    public bool TruncateFirstCompletion { get; set; }
+
+    private int completionCalls;
+
     public IReadOnlyList<SearchResult>? SearchResults { get; set; }
 
     /// <summary>
@@ -657,6 +693,14 @@ public sealed class ChatAskWebApplicationFactory : WebApplicationFactory<Program
                 if (FailModelProvider)
                 {
                     throw new InvalidOperationException("LLM provider unavailable.");
+                }
+
+                if (TruncateFirstCompletion && Interlocked.Increment(ref completionCalls) == 1)
+                {
+                    return new CompletionResult(
+                        "To replace the mechanical seal on P-101, follow these procedures: 1. Preparation and Required Tools",
+                        new TokenUsage(20, 512),
+                        FinishReason: "length");
                 }
 
                 if (UseMockModelProvider)
