@@ -57,7 +57,9 @@ public sealed class CostGovernorServiceTests
 
         Assert.Equal(CostGovernorStatus.Blocked, result.Status);
         Assert.Equal("budget_exhausted", result.Reason);
-        Assert.Equal(0.00027m, result.EstimatedCost); // CHANGED: 3000 * (0.00015 * 0.5 fallback) * 1.2
+        // The cost that could not be covered: 3000 * 0.00015 * 1.2. There is no half-price route to
+        // fall back to, because a cheaper model has to be one that really answers.
+        Assert.Equal(0.00054m, result.EstimatedCost);
         Assert.Equal(0.0001m, result.RemainingBudget);
     }
 

@@ -19,7 +19,6 @@ public sealed class CostGovernorService(
     ICachePort? cachePort = null) : ICostGovernor
 {
     private const decimal SafetyMargin = 1.2m;
-    private const decimal MockFallbackRateMultiplier = 0.5m;
     private static readonly Money DefaultBudgetLimit = Money.FromDecimal(10m);
     private readonly OpenAIOptions _openAIOptions = openAiOptions.Value;
        public async Task<CostGovernorResult> EstimateAndReserveAsync(
@@ -63,12 +62,16 @@ public sealed class CostGovernorService(
                 return primaryReservation;
             }
 
-            // 4. TRY FALLBACK MODEL
+            // 4. TRY A CHEAPER MODEL
+            //
+            // Only a model the router actually names is worth trying. This used to invent a
+            // half-price "fallback" route when the router had nothing to offer, which reserved at
+            // half the real rate and then charged the full cost at reconciliation: a cheaper model
+            // that never answered. If no real cheaper model exists, the run is refused instead.
             var fallbackModel = modelRouter is null
                 ? null
                 : await modelRouter.GetCheaperModelAsync(primaryPrice, cancellationToken);
-            fallbackModel ??= new ModelRoute("fallback", primaryPrice * MockFallbackRateMultiplier);
-                
+
             if (fallbackModel is not null && fallbackModel.PricePerThousandTokens < primaryPrice)
             {
                 var fallbackCost = EstimateCost(estimatedTokens, fallbackModel.PricePerThousandTokens);
