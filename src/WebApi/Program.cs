@@ -1,3 +1,5 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
 using EquipFlow.Application.Agentic.Abstractions;
@@ -154,6 +156,28 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidAudience = jwtSettings.Audience,
             ValidateLifetime = true,
             ClockSkew = TimeSpan.FromMinutes(1)
+        };
+
+        options.Events = new JwtBearerEvents
+        {
+            // A deleted account is deactivated rather than removed, and the token it was holding is
+            // still signed: without this check it would keep working until it expired. Refusing here
+            // makes the deletion take effect on the next request.
+            OnTokenValidated = async context =>
+            {
+                var subject = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier)
+                    ?? context.Principal?.FindFirstValue(JwtRegisteredClaimNames.Sub);
+
+                var users = context.HttpContext.RequestServices.GetRequiredService<IUserRepository>();
+
+                if (!await EquipFlow.WebApi.Authentication.ActiveAccountGuard.IsUsableAsync(
+                        users,
+                        subject,
+                        context.HttpContext.RequestAborted))
+                {
+                    context.Fail("This account is no longer active.");
+                }
+            }
         };
     });
 builder.Services.AddAuthorization(options =>
