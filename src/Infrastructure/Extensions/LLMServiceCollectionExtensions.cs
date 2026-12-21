@@ -36,6 +36,10 @@ public static class LLMServiceCollectionExtensions
         services.AddKeyedSingleton<Application.Ports.LLM.ILLMGenerationPort, Infrastructure.LLM.OllamaLLMGenerationAdapter>("Ollama");
         services.AddSingleton<Application.Ports.LLM.ILLMProviderFactory, LLM.LLMProviderFactory>();
 
+        // The summary above a quoted answer is one more model call, so it is wired with the model
+        // providers it uses rather than with the endpoints that ask for it.
+        services.AddScoped<Application.Search.Services.AnswerSummaryWriter>();
+
         return services;
     }
 }

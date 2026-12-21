@@ -44,8 +44,10 @@ public sealed class ChatAskEndpointTests
         var body = await response.Content.ReadFromJsonAsync<AskResponse>();
         body!.Answer.Should().Contain("32.0 mm");
         body.Citations.Should().NotBeEmpty();
+        // Two answer calls and one summary call: the summary is the extra model call the ask path
+        // makes, so the counts here look at the answer calls only.
         await factory.ModelProvider.Received(2).CompleteAsync(
-            Arg.Any<CompletionRequest>(),
+            Arg.Is<CompletionRequest>(completion => !completion.SystemPrompt.Contains("You summarise")),
             Arg.Any<CancellationToken>());
         await factory.ModelProvider.Received(1).CompleteAsync(
             Arg.Is<CompletionRequest>(completion => completion.MaxTokens == 2400),
@@ -96,7 +98,7 @@ public sealed class ChatAskEndpointTests
         var completion = factory.ModelProvider.ReceivedCalls()
             .Select(call => call.GetArguments().FirstOrDefault())
             .OfType<CompletionRequest>()
-            .Single();
+            .Single(request => !request.SystemPrompt.Contains("You summarise"));
         completion.Prompt.Should().Contain("Hydraulic pump maintenance procedure.");
         completion.Prompt.Should().Contain(question);
         completion.Prompt.Should().NotContain("Pump Maintenance Manual");
@@ -328,9 +330,11 @@ public sealed class ChatAskEndpointTests
             "and what about the seal?",
             "Why does the pump vibrate? and what about the seal?");
 
+        // Answer calls only: each answer may be followed by one summary call.
         var completions = factory.ModelProvider.ReceivedCalls()
             .Select(call => call.GetArguments().FirstOrDefault())
             .OfType<CompletionRequest>()
+            .Where(completion => !completion.SystemPrompt.Contains("You summarise"))
             .ToArray();
         completions.Should().HaveCount(2);
         var followUpPrompt = completions[1].Prompt;
@@ -531,6 +535,82 @@ public sealed class ChatAskEndpointTests
     }
 
     [Fact]
+    public async Task Ask_ReturnsASummaryAboveTheQuoteAndLeavesTheQuoteAlone()
+    {
+        const string question = "How do I service the hydraulic pump?";
+        using var factory = new ChatAskWebApplicationFactory
+        {
+            SummaryText = "Inspect the pump for vibration and service it as the procedure says."
+        };
+        using var client = factory.CreateClient();
+        using var request = CreateRequest(question);
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<AskResponse>();
+        body!.Summary.Should().Be("Inspect the pump for vibration and service it as the procedure says.");
+        body.Answer.Should().Be("Based on the retrieved passages, inspect the pump for vibration.");
+        body.Citations.Should().ContainSingle().Which.DocumentTitle.Should().Be("Pump Maintenance Manual");
+        body.IsRefusal.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Ask_WhenTheSummaryInventsAFigure_ThrowsTheSummaryAwayAndKeepsTheAnswer()
+    {
+        const string question = "How do I service the hydraulic pump?";
+        using var factory = new ChatAskWebApplicationFactory
+        {
+            // The passage says nothing about a figure, so this number cannot have come from it.
+            SummaryText = "Tighten the casing bolts to 45.0 Nm and inspect the pump."
+        };
+        using var client = factory.CreateClient();
+        using var request = CreateRequest(question);
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<AskResponse>();
+        body!.Summary.Should().BeNull();
+        body.Answer.Should().Be("Based on the retrieved passages, inspect the pump for vibration.");
+    }
+
+    [Fact]
+    public async Task Ask_WhenTheQuestionIsRefused_ReturnsNoSummaryAndCallsNoSummariser()
+    {
+        using var factory = new ChatAskWebApplicationFactory();
+        using var client = factory.CreateClient();
+        using var request = CreateRequest("uncovered question");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<AskResponse>();
+        body!.IsRefusal.Should().BeTrue();
+        body.Summary.Should().BeNull();
+        await factory.ModelProvider.DidNotReceive().CompleteAsync(
+            Arg.Is<CompletionRequest>(completion => completion.SystemPrompt.Contains("You summarise")),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Ask_WhenTheBudgetRefusesTheSummary_StillReturnsTheQuotedAnswer()
+    {
+        const string question = "How do I service the hydraulic pump?";
+        using var factory = new ChatAskWebApplicationFactory { BlockSummaryReservation = true };
+        using var client = factory.CreateClient();
+        using var request = CreateRequest(question);
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<AskResponse>();
+        body!.Summary.Should().BeNull();
+        body.Answer.Should().Be("Based on the retrieved passages, inspect the pump for vibration.");
+        body.Citations.Should().NotBeEmpty();
+    }
+
+    [Fact]
     public async Task Ask_WithExhaustedAllowance_Returns402WithoutStoringMessages()
     {
         using var factory = new ChatAskWebApplicationFactory();
@@ -572,7 +652,8 @@ public sealed class ChatAskEndpointTests
         string Answer,
         IReadOnlyList<AskCitation> Citations,
         bool IsRefusal,
-        string? RefusalReason);
+        string? RefusalReason,
+        string? Summary);
 
     private sealed record AskCitation(string DocumentTitle, string? Section, int? Page);
 }
@@ -601,7 +682,20 @@ public sealed class ChatAskWebApplicationFactory : WebApplicationFactory<Program
     /// </summary>
     public bool TruncateFirstCompletion { get; set; }
 
+    /// <summary>
+    /// What the summary call returns. The answer call and the summary call are told apart by the
+    /// system prompt, which is the only thing that differs between them.
+    /// </summary>
+    public string? SummaryText { get; set; }
+
+    /// <summary>
+    /// Refuses the reservation the summary asks for, after letting the answer's through.
+    /// </summary>
+    public bool BlockSummaryReservation { get; set; }
+
     private int completionCalls;
+
+    private int reservations;
 
     public IReadOnlyList<SearchResult>? SearchResults { get; set; }
 
@@ -695,6 +789,14 @@ public sealed class ChatAskWebApplicationFactory : WebApplicationFactory<Program
                     throw new InvalidOperationException("LLM provider unavailable.");
                 }
 
+                if (call.Arg<CompletionRequest>().SystemPrompt.Contains("You summarise", StringComparison.Ordinal))
+                {
+                    return new CompletionResult(
+                        SummaryText ?? "Inspect the pump for vibration.",
+                        new TokenUsage(15, 12),
+                        ModelIdentifier: "gpt-4o-mini");
+                }
+
                 if (TruncateFirstCompletion && Interlocked.Increment(ref completionCalls) == 1)
                 {
                     return new CompletionResult(
@@ -725,7 +827,17 @@ public sealed class ChatAskWebApplicationFactory : WebApplicationFactory<Program
                 Arg.Any<string>(),
                 Arg.Any<CancellationToken>(),
                 Arg.Any<string?>())
-            .Returns(CostGovernorResult.Reserved(Guid.NewGuid(), "gpt-4o-mini", 0.001m, 1m));
+            .Returns(_ =>
+            {
+                // The answer asks first, the summary second. A blocked summary must not take the
+                // answer away, which is what BlockSummaryReservation is for.
+                if (BlockSummaryReservation && Interlocked.Increment(ref reservations) > 1)
+                {
+                    return CostGovernorResult.Blocked(0.001m, 0m);
+                }
+
+                return CostGovernorResult.Reserved(Guid.NewGuid(), "gpt-4o-mini", 0.001m, 1m);
+            });
         costGovernor.ReconcileAsync(
                 Arg.Any<string>(),
                 Arg.Any<string>(),
