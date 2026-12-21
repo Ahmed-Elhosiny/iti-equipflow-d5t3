@@ -40,18 +40,18 @@ public sealed class CostGovernorEvalTests : IClassFixture<CostGovernorWebApplica
     }
 
         [Fact]
-    public async Task InsufficientBudget_FallsBackToOllamaAndReservesZeroCost()
+    public async Task InsufficientBudget_RefusesTheRunAndCallsNoModel()
     {
         var userId = await SeedBudgetAsync(0.0001m); 
         var callCount = 0;
 
-        // Requesting gpt-4o-mini (0.00054m cost) exceeds 0.0001m budget, cascading to free Ollama
+        // Requesting gpt-4o-mini (0.00054m cost) exceeds the 0.0001m budget. There is no free model
+        // to fall back to: the route that used to be priced at zero never answered, so the run went
+        // ahead and the cost landed afterwards. Now the run is refused before any model is called.
         var result = await ExecuteBillableRequestAsync(userId, 3000, "gpt-4o-mini", () => callCount++);
 
-        Assert.Equal(CostGovernorStatus.Reserved, result.Status);
-        Assert.Equal("Ollama", result.ModelName);
-        Assert.Equal(0m, result.EstimatedCost);
-        Assert.Equal(1, callCount);
+        Assert.Equal(CostGovernorStatus.Blocked, result.Status);
+        Assert.Equal(0, callCount);
 
         var budget = await ReadBudgetAsync(userId);
         Assert.Equal(0m, budget.ConsumedAmount.Amount);
@@ -81,8 +81,7 @@ public sealed class CostGovernorEvalTests : IClassFixture<CostGovernorWebApplica
         var callCount = 0;
         
         // Requesting gpt-4o-mini (0.00054m cost). Budget is 0.0015m.
-        // Exactly 2 requests will fit in the budget. 
-        // The remaining 3 will fail the primary check and cascade to the free Ollama model.
+        // Exactly 2 requests will fit in the budget. The other 3 are refused before they start.
         var requests = Enumerable.Range(0, 5)
             .Select(_ => ExecuteBillableRequestAsync(userId, 3000, "gpt-4o-mini", () => Interlocked.Increment(ref callCount)))
             .ToArray();
@@ -90,11 +89,11 @@ public sealed class CostGovernorEvalTests : IClassFixture<CostGovernorWebApplica
         var results = await Task.WhenAll(requests);
         
         var miniReservations = results.Where(r => r.ModelName == "gpt-4o-mini").ToArray();
-        var ollamaReservations = results.Where(r => r.ModelName == "Ollama").ToArray();
+        var refused = results.Where(r => r.Status == CostGovernorStatus.Blocked).ToArray();
 
         Assert.Equal(2, miniReservations.Length);
-        Assert.Equal(3, ollamaReservations.Length);
-        Assert.Equal(5, callCount);
+        Assert.Equal(3, refused.Length);
+        Assert.Equal(2, callCount);
 
         var budget = await ReadBudgetAsync(userId);
         // Budget should be exhausted by the 2 gpt-4o-mini reservations (2 * 0.00054 = 0.00108)

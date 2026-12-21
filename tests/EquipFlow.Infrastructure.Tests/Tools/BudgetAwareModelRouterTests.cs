@@ -32,7 +32,7 @@ public class BudgetAwareModelRouterTests
     }
 
     [Fact]
-    public async Task GetCheaperModelAsync_ReturnsOllama_WhenCurrentPriceIsGpt4oMini()
+    public async Task GetCheaperModelAsync_OffersNothing_WhenCurrentPriceIsAlreadyTheCheapest()
     {
         // Arrange
         decimal miniPrice = 0.00015m;
@@ -40,10 +40,9 @@ public class BudgetAwareModelRouterTests
         // Act
         var result = await _router.GetCheaperModelAsync(miniPrice);
 
-        // Assert
-        Assert.NotNull(result);
-        Assert.Equal("Ollama", result!.ModelName);
-        Assert.Equal(0m, result.PricePerThousandTokens);
+        // Assert: there is no free step below the cheapest hosted rate. A zero-priced route always
+        // reserves, which is what stopped an exhausted allowance from refusing a run.
+        Assert.Null(result);
     }
 
     [Fact]
