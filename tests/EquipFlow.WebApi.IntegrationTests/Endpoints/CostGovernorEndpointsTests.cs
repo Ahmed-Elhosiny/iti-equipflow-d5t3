@@ -5,6 +5,7 @@ using EquipFlow.Application.CostGovernor.Queries.Dtos;
 using EquipFlow.Domain.Budget;
 using EquipFlow.Domain.Budget.ValueObjects;
 using EquipFlow.Domain.Entities;
+using EquipFlow.Domain.Enums;
 using EquipFlow.Infrastructure.Persistence;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,6 +17,14 @@ public sealed class CostGovernorEndpointsTests : IClassFixture<EquipFlowWebAppli
 {
     private static readonly Guid CurrentUserId =
         Guid.Parse("00000000-0000-0000-0000-000000000001");
+
+    // The factory shares one database across this class, so the request tests below use their own
+    // users: the requests they create must not show up in the test that counts CurrentUserId's.
+    private static readonly Guid RequestOnlyUser =
+        Guid.Parse("00000000-0000-0000-0000-0000000000a1");
+
+    private static readonly Guid ReviewOnlyUser =
+        Guid.Parse("00000000-0000-0000-0000-0000000000a2");
 
     private readonly HttpClient client;
     private readonly EquipFlowWebApplicationFactory factory;
@@ -103,6 +112,105 @@ public sealed class CostGovernorEndpointsTests : IClassFixture<EquipFlowWebAppli
         userBRequests.Should().NotBeNull();
         userBRequests.Should().ContainSingle()
             .Which.Id.Should().Be(otherUserRequest.Id);
+    }
+
+    [Theory]
+    [InlineData("Supervisor")]
+    [InlineData("Manager")]
+    public async Task RequestBudgetIncrease_FromARoleThatSetsLimitsDirectly_IsForbidden(string role)
+    {
+        // A Manager or a Supervisor sets a limit outright, so asking for one would only give them a
+        // request they could then approve themselves.
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/budgets/me/increase-request")
+        {
+            Content = JsonContent.Create(new { Amount = 250m, Reason = "More headroom" }),
+        };
+        request.Headers.Add(TestAuthHandler.RoleHeader, role);
+        request.Headers.Add(TestAuthHandler.UserIdHeader, RequestOnlyUser.ToString());
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Theory]
+    [InlineData("Engineer")]
+    [InlineData("Technician")]
+    public async Task RequestBudgetIncrease_FromTheRolesThatCannotSetLimits_IsAccepted(string role)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/budgets/me/increase-request")
+        {
+            Content = JsonContent.Create(new { Amount = 250m, Reason = "More headroom" }),
+        };
+        request.Headers.Add(TestAuthHandler.RoleHeader, role);
+        request.Headers.Add(TestAuthHandler.UserIdHeader, RequestOnlyUser.ToString());
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task ReviewBudgetRequest_ByThePersonWhoAsked_IsForbidden()
+    {
+        var ownRequest = new BudgetIncreaseRequest(ReviewOnlyUser, 400m, "More headroom");
+        using (var scope = factory.Services.CreateScope())
+        {
+            var dbContext = scope.ServiceProvider.GetRequiredService<EquipFlowDbContext>();
+            dbContext.BudgetIncreaseRequests.Add(ownRequest);
+            await dbContext.SaveChangesAsync();
+        }
+
+        using var review = ReviewRequest(ownRequest.Id, reviewerId: ReviewOnlyUser, "Manager");
+        using var response = await client.SendAsync(review);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // The refusal has to leave the request alone, or a 403 would still have spent the ask.
+        using var verify = factory.Services.CreateScope();
+        var stored = await verify.ServiceProvider
+            .GetRequiredService<EquipFlowDbContext>()
+            .BudgetIncreaseRequests.FindAsync(ownRequest.Id);
+        stored!.Status.Should().Be(BudgetRequestStatus.Pending);
+        stored.ReviewedByUserId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ReviewBudgetRequest_BySomeoneElse_IsAccepted()
+    {
+        var otherUserId = Guid.Parse("00000000-0000-0000-0000-000000000003");
+        var request = new BudgetIncreaseRequest(ReviewOnlyUser, 300m, "More headroom");
+        using (var scope = factory.Services.CreateScope())
+        {
+            var dbContext = scope.ServiceProvider.GetRequiredService<EquipFlowDbContext>();
+            dbContext.BudgetIncreaseRequests.Add(request);
+            await dbContext.SaveChangesAsync();
+        }
+
+        using var review = ReviewRequest(request.Id, reviewerId: otherUserId, "Supervisor");
+        using var response = await client.SendAsync(review);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var verify = factory.Services.CreateScope();
+        var stored = await verify.ServiceProvider
+            .GetRequiredService<EquipFlowDbContext>()
+            .BudgetIncreaseRequests.FindAsync(request.Id);
+        stored!.Status.Should().Be(BudgetRequestStatus.Approved);
+        stored.ReviewedByUserId.Should().Be(otherUserId);
+    }
+
+    private static HttpRequestMessage ReviewRequest(Guid requestId, Guid reviewerId, string role)
+    {
+        var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            $"/api/budgets/increase-requests/{requestId}/review")
+        {
+            Content = JsonContent.Create(new { IsApproved = true }),
+        };
+        request.Headers.Add(TestAuthHandler.RoleHeader, role);
+        request.Headers.Add(TestAuthHandler.UserIdHeader, reviewerId.ToString());
+        return request;
     }
 
     private static HttpRequestMessage CreateAuthenticatedRequest(Guid userId)

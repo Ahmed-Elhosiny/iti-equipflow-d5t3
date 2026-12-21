@@ -1,4 +1,5 @@
 using EquipFlow.Application.Budget.Commands;
+using EquipFlow.Application.Budget.Exceptions;
 using EquipFlow.Application.Budget.Queries;
 using EquipFlow.Application.CostGovernor.Queries;
 using MediatR;
@@ -38,7 +39,11 @@ public static class CostGovernorEndpoints
         // FIXED: Extracted to static methods to resolve lambda return type inference errors
         endpoints.MapPost("/api/budgets/me/increase-request", RequestBudgetIncrease)
             .WithName("RequestBudgetIncrease")
-            .RequireAuthorization();
+            .WithSummary("Ask for a higher allowance (Engineer and Technician only)")
+            .WithDescription(
+                "A Manager or a Supervisor sets a limit outright through PUT /api/budgets/{userId} " +
+                "and so cannot ask for one, which would otherwise let them approve their own ask.")
+            .RequireAuthorization(policy => policy.RequireRole("Engineer", "Technician"));
 
         endpoints.MapGet("/api/budgets/me/increase-requests", GetMyBudgetIncreaseRequests)
             .WithName("GetMyBudgetIncreaseRequests")
@@ -161,8 +166,22 @@ public static class CostGovernorEndpoints
     {
         var reviewerId = httpContext.User.GetUserId();
         if (!reviewerId.HasValue) return TypedResults.Unauthorized();
-        
-        var success = await sender.Send(new ReviewBudgetRequestCommand(id, reviewerId.Value, req.IsApproved), cancellationToken);
+
+        bool success;
+        try
+        {
+            success = await sender.Send(
+                new ReviewBudgetRequestCommand(id, reviewerId.Value, req.IsApproved),
+                cancellationToken);
+        }
+        catch (BudgetRequestSelfReviewException)
+        {
+            return TypedResults.Problem(
+                title: "You cannot review your own request.",
+                detail: "A budget increase request has to be reviewed by someone else.",
+                statusCode: StatusCodes.Status403Forbidden);
+        }
+
         return success ? TypedResults.Ok() : TypedResults.NotFound();
     }
 
