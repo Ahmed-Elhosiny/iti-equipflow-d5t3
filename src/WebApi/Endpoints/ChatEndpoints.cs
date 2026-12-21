@@ -9,6 +9,7 @@ using EquipFlow.Application.Options;
 using EquipFlow.Application.Ports;
 using EquipFlow.Application.Prompts;
 using EquipFlow.Application.Search.Queries;
+using EquipFlow.Application.Search.Services;
 using EquipFlow.Domain.Budget.ValueObjects;
 using EquipFlow.WebApi.Middleware;
 using MediatR;
@@ -48,6 +49,7 @@ public static class ChatEndpoints
         ILoggerFactory loggerFactory,
         IOptions<OpenAIOptions> openAiOptions,
         IOptions<AgenticOptions> agenticOptions,
+        AnswerSummaryWriter summaryWriter,
         CancellationToken cancellationToken)
     {
         var userId = httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier)
@@ -261,6 +263,16 @@ public static class ChatEndpoints
             var (answer, citations, isRefusal, refusalReason) = ParseAnswer(
                 completion.Text,
                 searchResult);
+
+            // The summary sits above the quote and never replaces it. A refusal has nothing to
+            // summarise, and a summary that cannot be written is simply absent.
+            var summary = isRefusal
+                ? null
+                : await summaryWriter.SummariseAsync(
+                    userId,
+                    request.Question,
+                    searchResult.Results[0].Content,
+                    cancellationToken);
             var conversationId = request.ConversationId
                 ?? await sender.Send(
                     new StartConversationCommand(
@@ -298,7 +310,8 @@ public static class ChatEndpoints
                 answer,
                 citations,
                 isRefusal,
-                refusalReason));
+                refusalReason,
+                summary));
         }
         finally
         {
@@ -390,6 +403,7 @@ public sealed record ChatAskResponse(
     string Answer,
     IReadOnlyList<ChatAskCitation> Citations,
     bool IsRefusal = false,
-    string? RefusalReason = null);
+    string? RefusalReason = null,
+    string? Summary = null);
 
 public sealed record ChatAskCitation(string DocumentTitle, string? Section, int? Page);
