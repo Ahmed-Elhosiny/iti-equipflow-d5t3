@@ -1,4 +1,4 @@
-﻿namespace EquipFlow.Domain.Entities;
+namespace EquipFlow.Domain.Entities;
 
 public class User
 {
@@ -16,6 +16,17 @@ public class User
 
     /// <summary>When this account was created. Null for the accounts that ship with the seed.</summary>
     public DateTimeOffset? CreatedAtUtc { get; private set; }
+
+    /// <summary>
+    /// Takes the account out of service without removing the row.
+    /// </summary>
+    /// <remarks>
+    /// A deleted account is deactivated, never dropped: documents, work orders, approvals and spend
+    /// rows point at this id, and removing the row would either orphan them or cascade them away.
+    /// The account can no longer sign in, it leaves the crew list, and the auth path refuses a token
+    /// it already holds. Everything it already did stays attributed to it.
+    /// </remarks>
+    public void Deactivate() => IsActive = false;
 
     public User(
         Guid id,
