@@ -1,4 +1,4 @@
-﻿using EquipFlow.Application.Ports;
+using EquipFlow.Application.Ports;
 using EquipFlow.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 
@@ -20,6 +20,12 @@ public class UserRepository(EquipFlowDbContext context) : IUserRepository
 
     public async Task<IReadOnlyList<User>> GetAllAsync(CancellationToken ct) =>
         await context.Users.OrderBy(u => u.Username).ToListAsync(ct);
+
+    public async Task UpdateAsync(User user, CancellationToken ct)
+    {
+        context.Users.Update(user);
+        await context.SaveChangesAsync(ct);
+    }
 
     public async Task<bool> UsernameExistsAsync(string username, CancellationToken ct)
     {

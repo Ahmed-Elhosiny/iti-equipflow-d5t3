@@ -18,12 +18,12 @@ public sealed record GetUsersQuery : IRequest<IReadOnlyList<UserAccountDto>>;
 public sealed record UserAccountDto(Guid Id, string Username, string Role, bool IsActive);
 
 /// <summary>
-/// Reads every account for the crew list.
+/// Reads the crew list: every account that is still in service.
 /// </summary>
 /// <remarks>
-/// A read only. Accounts are created through <see cref="Commands.CreateUserCommand"/>; there is no
-/// route here that edits, deactivates or deletes one, so a manager who can see the crew gains no
-/// power over it.
+/// A deleted account is deactivated, and a deactivated account leaves this list. It is not shown
+/// greyed out and there is no switch to bring it back into view: the crew list is the people who can
+/// sign in, and a deleted account cannot. The records it left behind keep its id and are unaffected.
 /// </remarks>
 public sealed class GetUsersQueryHandler(IUserRepository users)
     : IRequestHandler<GetUsersQuery, IReadOnlyList<UserAccountDto>>
@@ -35,6 +35,7 @@ public sealed class GetUsersQueryHandler(IUserRepository users)
         var accounts = await users.GetAllAsync(cancellationToken);
 
         return accounts
+            .Where(account => account.IsActive)
             .Select(account => new UserAccountDto(
                 account.Id,
                 account.Username,

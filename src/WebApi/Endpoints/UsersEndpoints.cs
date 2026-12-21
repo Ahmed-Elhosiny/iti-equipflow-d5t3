@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.RegularExpressions;
 using EquipFlow.Application.Users.Commands;
+using EquipFlow.Application.Users.Exceptions;
 using EquipFlow.Application.Users.Queries;
 using EquipFlow.Domain.Constants;
 using MediatR;
@@ -52,7 +53,59 @@ public static class UsersEndpoints
             .Produces(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden);
 
+        app.MapDelete("/api/users/{id:guid}", DeactivateUser)
+            .WithName("DeactivateUser")
+            .WithTags("Users")
+            .WithSummary("Delete an account by deactivating it")
+            .WithDescription(
+                "Manager or Supervisor only. Deleting deactivates the account: it can no longer sign " +
+                "in, a token it already holds stops working, and it leaves the crew list. Nothing is " +
+                "removed, so the documents, work orders and spend it is named on stay attributed to " +
+                "it. A Manager may delete anyone except themselves; a Supervisor may delete an " +
+                "Engineer or a Technician; nobody may delete themselves.")
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Manager, Roles.Supervisor))
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         return app;
+    }
+
+    private static async Task<IResult> DeactivateUser(
+        Guid id,
+        ClaimsPrincipal user,
+        ISender sender,
+        CancellationToken cancellationToken)
+    {
+        var actorId = user.GetUserId();
+        if (!actorId.HasValue)
+        {
+            return Results.Unauthorized();
+        }
+
+        var actorRole = user.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
+
+        try
+        {
+            await sender.Send(
+                new DeactivateUserCommand(id, actorId.Value, actorRole),
+                cancellationToken);
+
+            return Results.NoContent();
+        }
+        catch (UserNotFoundException)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status404NotFound,
+                title: "No account has that id.");
+        }
+        catch (UserDeletionNotAllowedException exception)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status403Forbidden,
+                title: exception.Message);
+        }
     }
 
     private static async Task<IResult> GetUsers(ISender sender, CancellationToken cancellationToken)
