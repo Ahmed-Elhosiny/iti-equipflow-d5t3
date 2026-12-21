@@ -1,4 +1,6 @@
+using System.Security.Claims;
 using EquipFlow.Application.Search.Queries;
+using EquipFlow.Application.Search.Services;
 using EquipFlow.Domain.Search;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -30,7 +32,9 @@ public static class SearchEndpoints
 
     private static async Task<IResult> Search(
         SearchRequest request,
+        HttpContext httpContext,
         ISender sender,
+        AnswerSummaryWriter summaryWriter,
         CancellationToken cancellationToken)
     {
         var filters = SearchFilters.Create(
@@ -43,8 +47,42 @@ public static class SearchEndpoints
             new SearchDocumentsQuery(request.QueryText, request.TopK, filters),
             cancellationToken);
 
-        return TypedResults.Ok(result);
+        // The summary sits above the quoted passage and never replaces it: a refusal has nothing to
+        // summarise, and a summary that cannot be written is simply absent.
+        string? summary = null;
+        if (!result.IsRefusal && result.Results.Count > 0)
+        {
+            var userId = httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier)
+                ?? httpContext.User.FindFirstValue("sub");
+
+            if (!string.IsNullOrWhiteSpace(userId))
+            {
+                summary = await summaryWriter.SummariseAsync(
+                    userId,
+                    request.QueryText,
+                    result.Results[0].Content,
+                    cancellationToken);
+            }
+        }
+
+        return TypedResults.Ok(new SearchResponse(
+            result.Results,
+            result.IsRefusal,
+            result.RefusalReason,
+            result.Kind,
+            summary));
     }
+
+    /// <summary>
+    /// The search answer as the answer screen receives it: the passages, the refusal if there is
+    /// one, and a short summary of the top passage when one could be written.
+    /// </summary>
+    internal sealed record SearchResponse(
+        IReadOnlyList<SearchResult> Results,
+        bool IsRefusal,
+        string? RefusalReason,
+        RefusalKind Kind,
+        string? Summary);
 
     internal sealed record SearchRequest(
         string QueryText,

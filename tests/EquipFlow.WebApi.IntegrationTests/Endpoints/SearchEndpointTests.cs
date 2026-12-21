@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using EquipFlow.Application.Agentic.Abstractions;
 using EquipFlow.Application.Search.Queries;
 using EquipFlow.Domain.Search;
 using EquipFlow.WebApi.IntegrationTests.Documents;
@@ -88,6 +89,87 @@ public sealed class SearchEndpointTests : IClassFixture<SearchWebApplicationFact
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
+    [Fact]
+    public async Task Search_ReturnsASummaryAboveTheQuoteAndLeavesThePassagesAlone()
+    {
+        using var factory = new SearchWebApplicationFactory
+        {
+            SummaryText = "Inspect the pump for vibration and service it as the procedure says."
+        };
+        using var client = factory.CreateClient();
+        using var request = CreateRequest("hydraulic pump", "Engineer");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<SearchResponse>();
+        body.Should().NotBeNull();
+        body!.Summary.Should().Be("Inspect the pump for vibration and service it as the procedure says.");
+        body.Results.Should().ContainSingle().Which.Content.Should().Be("Hydraulic pump maintenance procedure.");
+        await factory.ModelProvider.Received(1).CompleteAsync(
+            Arg.Is<CompletionRequest>(completion => completion.SystemPrompt.Contains("You summarise")),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Search_WhenTheSummaryInventsAFigure_ThrowsTheSummaryAwayAndKeepsThePassages()
+    {
+        // The passage carries no figure at all, so any number in the summary was invented.
+        using var factory = new SearchWebApplicationFactory
+        {
+            SummaryText = "Tighten the casing bolts to 45.0 Nm before the first run."
+        };
+        using var client = factory.CreateClient();
+        using var request = CreateRequest("hydraulic pump", "Engineer");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<SearchResponse>();
+        body.Should().NotBeNull();
+        body!.Summary.Should().BeNull();
+        body.Results.Should().ContainSingle().Which.Content.Should().Be("Hydraulic pump maintenance procedure.");
+    }
+
+    [Fact]
+    public async Task Search_WhenTheQuestionIsRefused_ReturnsNoSummaryAndCallsNoSummariser()
+    {
+        using var factory = new SearchWebApplicationFactory();
+        using var client = factory.CreateClient();
+        using var request = CreateRequest("missing manual", "Technician");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<SearchResponse>();
+        body.Should().NotBeNull();
+        body!.IsRefusal.Should().BeTrue();
+        body.Summary.Should().BeNull();
+        await factory.ModelProvider.DidNotReceive().CompleteAsync(
+            Arg.Any<CompletionRequest>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Search_WhenTheBudgetRefusesTheSummary_StillReturnsThePassages()
+    {
+        using var factory = new SearchWebApplicationFactory
+        {
+            BlockSummaryReservation = true,
+            SummaryText = "Inspect the pump for vibration."
+        };
+        using var client = factory.CreateClient();
+        using var request = CreateRequest("hydraulic pump", "Engineer");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<SearchResponse>();
+        body.Should().NotBeNull();
+        body!.Summary.Should().BeNull();
+        body.Results.Should().ContainSingle().Which.Content.Should().Be("Hydraulic pump maintenance procedure.");
+    }
+
     private static HttpRequestMessage CreateRequest(string queryText, string role)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, "/api/search")
@@ -104,7 +186,8 @@ public sealed class SearchEndpointTests : IClassFixture<SearchWebApplicationFact
     private sealed record SearchResponse(
         IReadOnlyList<SearchResultResponse> Results,
         bool IsRefusal,
-        string? RefusalReason);
+        string? RefusalReason,
+        string? Summary = null);
 
     private sealed record SearchResultResponse(
         Guid ChunkId,
@@ -126,6 +209,51 @@ public sealed class SearchWebApplicationFactory : WebApplicationFactory<Program>
     private const string SigningKey = "equipflow-integration-test-signing-key-2026";
     private const string Issuer = "equipflow-integration-tests";
     private const string Audience = "equipflow-api";
+
+    private readonly ILLMProvider modelProvider = Substitute.For<ILLMProvider>();
+    private readonly ICostGovernor costGovernor = Substitute.For<ICostGovernor>();
+
+    /// <summary>
+    /// What the summary call returns. The summary call is the only model call the search path makes.
+    /// </summary>
+    public string? SummaryText { get; set; }
+
+    /// <summary>
+    /// Refuses the summary's reservation, so the passages have to come back without a summary.
+    /// </summary>
+    public bool BlockSummaryReservation { get; set; }
+
+    public ILLMProvider ModelProvider => modelProvider;
+
+    public ICostGovernor CostGovernor => costGovernor;
+
+    public SearchWebApplicationFactory()
+    {
+        modelProvider.CompleteAsync(Arg.Any<CompletionRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => new CompletionResult(
+                SummaryText ?? "Inspect the pump for vibration.",
+                new TokenUsage(15, 12),
+                ModelIdentifier: "gpt-4o-mini"));
+
+        costGovernor.EstimateAndReserveAsync(
+                Arg.Any<string>(),
+                Arg.Any<int>(),
+                Arg.Any<string>(),
+                Arg.Any<CancellationToken>(),
+                Arg.Any<string?>())
+            .Returns(_ => BlockSummaryReservation
+                ? CostGovernorResult.Blocked(0.001m, 0m)
+                : CostGovernorResult.Reserved(Guid.NewGuid(), "gpt-4o-mini", 0.001m, 1m));
+
+        costGovernor.ReconcileAsync(
+                Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<EquipFlow.Domain.Budget.ValueObjects.TokenUsage>(),
+                Arg.Any<string>(),
+                Arg.Any<string?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(true);
+    }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -164,7 +292,7 @@ public sealed class SearchWebApplicationFactory : WebApplicationFactory<Program>
                         "Hydraulic pump maintenance procedure.",
                         0.92,
                         1,
-                        Citation.Create(
+                        EquipFlow.Domain.Search.Citation.Create(
                             Guid.Parse("22222222-2222-2222-2222-222222222222"),
                             "Pump Maintenance Manual",
                             12,
@@ -176,6 +304,11 @@ public sealed class SearchWebApplicationFactory : WebApplicationFactory<Program>
                 .Returns(SearchDocumentsQueryResult.Refused("No sufficiently relevant documents found."));
 
             services.AddSingleton<ISender>(sender);
+
+            services.RemoveAll<ILLMProvider>();
+            services.AddSingleton(modelProvider);
+            services.RemoveAll<ICostGovernor>();
+            services.AddSingleton(costGovernor);
         });
     }
 }
