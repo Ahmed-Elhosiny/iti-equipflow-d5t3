@@ -79,7 +79,7 @@ public sealed class GetUsersEndpointTests : IClassFixture<EquipFlowWebApplicatio
     }
 
     [Fact]
-    public async Task ThereIsNoRouteThatEditsOrDeletesAnAccount()
+    public async Task ThereIsNoRouteThatEditsAnAccount()
     {
         var username = await CreateTechnicianAsync();
 
@@ -92,7 +92,9 @@ public sealed class GetUsersEndpointTests : IClassFixture<EquipFlowWebApplicatio
             .Single(account => account.GetProperty("username").GetString() == username)
             .GetProperty("id").GetGuid();
 
-        foreach (var method in new[] { HttpMethod.Put, HttpMethod.Patch, HttpMethod.Delete })
+        // Deleting is the one write this surface does have, and it deactivates rather than edits;
+        // DeactivateUserEndpointTests holds that. Changing an account still has no route.
+        foreach (var method in new[] { HttpMethod.Put, HttpMethod.Patch })
         {
             using var attempt = new HttpRequestMessage(method, $"/api/users/{id}")
             {
