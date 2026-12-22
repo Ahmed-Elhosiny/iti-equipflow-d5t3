@@ -35,10 +35,13 @@ public static class AiEndpoints
         app.MapPost("/api/ai/analyze", AnalyzeMaintenance)
             .WithName("AnalyzeMaintenance")
             .WithTags("AI")
+            .WithDescription(
+                "Technician and Engineer only. Diagnosis drafts the fix the crew carries out, so it " +
+                "belongs to the crew. The supervisor keeps Ask the manuals, which answers a question " +
+                "without drafting work.")
             .RequireAuthorization(policy => policy.RequireRole(
                 "Technician",
-                "Engineer",
-                "Supervisor"))
+                "Engineer"))
             .RequireRateLimiting("fixed_ai")
             .Produces<AnalyzeMaintenanceResponse>(StatusCodes.Status200OK)
             .Produces<BudgetRefusalDto>(StatusCodes.Status402PaymentRequired)

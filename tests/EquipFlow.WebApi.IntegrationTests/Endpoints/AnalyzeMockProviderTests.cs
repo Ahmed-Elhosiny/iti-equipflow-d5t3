@@ -51,10 +51,10 @@ public sealed class AnalyzeMockProviderTests : IClassFixture<MockProviderWebAppl
     }
 
     [Fact]
-    public async Task Analyze_AsSupervisor_ReachesTheDiagnosisPath()
+    public async Task Analyze_AsSupervisor_Returns403()
     {
-        // The supervisor runs the diagnosis. This provider reports Mock, so the answer is the
-        // provider refusal, not a role refusal.
+        // Diagnosis drafts the fix the crew carries out, so the supervisor does not run it. He
+        // keeps Ask the manuals, which is a different route.
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/ai/analyze")
         {
             Content = JsonContent.Create(new
@@ -67,7 +67,7 @@ public sealed class AnalyzeMockProviderTests : IClassFixture<MockProviderWebAppl
 
         using var response = await client.SendAsync(request);
 
-        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Fact]

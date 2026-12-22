@@ -20,7 +20,10 @@ public sealed class GetWorkOrderByIdQueryHandler(IWorkOrderRepository repository
 
         // Object-level authorization: Fail closed with 404 to prevent resource enumeration.
         // Exempt Supervisors and Managers who require fleet-wide visibility for approval and oversight (RBAC Matrix).
-        var isFleetRole = string.Equals(request.RequestingUserRole, "Supervisor", StringComparison.OrdinalIgnoreCase);
+        // The supervisor runs the crew and the engineer signs off its work, so both read every
+        // order. A technician only reads his own.
+        var isFleetRole = string.Equals(request.RequestingUserRole, "Supervisor", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(request.RequestingUserRole, "Engineer", StringComparison.OrdinalIgnoreCase);
 
         if (!isFleetRole && !string.Equals(workOrder.CreatedBy, request.RequestingUserId, StringComparison.OrdinalIgnoreCase))
         {

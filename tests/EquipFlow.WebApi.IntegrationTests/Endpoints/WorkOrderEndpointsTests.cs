@@ -69,12 +69,86 @@ public sealed class WorkOrderEndpointsTests : IClassFixture<EquipFlowWebApplicat
     }
 
     [Fact]
-    public async Task GetPendingApprovals_Returns403_WhenNotSupervisor()
+    public async Task GetPendingApprovals_AsEngineer_ReturnsTheQueue()
+    {
+        // Approval is the engineer's decision now, so the queue is his.
+        using var request = CreateRequest(
+            HttpMethod.Get,
+            "/api/workorders/pending-approvals",
+            "Engineer");
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("Technician")]
+    [InlineData("Manager")]
+    [InlineData("Supervisor")]
+    public async Task GetPendingApprovals_WhenTheCallerDoesNotApprove_Returns403(string role)
     {
         using var request = CreateRequest(
             HttpMethod.Get,
             "/api/workorders/pending-approvals",
-            "Technician");
+            role);
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Theory]
+    [InlineData("approve")]
+    [InlineData("reject")]
+    [InlineData("edit-and-approve")]
+    public async Task DecideWorkOrder_AsEngineer_ReachesTheHandler(string action)
+    {
+        // A work order that does not exist, so the answer is 404 rather than 403: the engineer is
+        // past the role gate and into the handler.
+        using var request = CreateRequest(
+            HttpMethod.Post,
+            $"/api/workorders/{Guid.NewGuid()}/{action}",
+            "Engineer");
+        request.Content = JsonContent.Create(new { comment = "Looks right" });
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Theory]
+    [InlineData("approve", "Technician")]
+    [InlineData("approve", "Manager")]
+    [InlineData("approve", "Supervisor")]
+    [InlineData("reject", "Technician")]
+    [InlineData("reject", "Supervisor")]
+    [InlineData("edit-and-approve", "Technician")]
+    [InlineData("edit-and-approve", "Supervisor")]
+    public async Task DecideWorkOrder_WhenTheCallerDoesNotApprove_Returns403(string action, string role)
+    {
+        using var request = CreateRequest(
+            HttpMethod.Post,
+            $"/api/workorders/{Guid.NewGuid()}/{action}",
+            role);
+        request.Content = JsonContent.Create(new { comment = "Looks right" });
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Theory]
+    [InlineData("dispatch", "Engineer")]
+    [InlineData("dispatch", "Technician")]
+    [InlineData("cancel", "Engineer")]
+    public async Task RunTheCrew_WhenTheCallerDoesNotRunIt_Returns403(string action, string role)
+    {
+        // Dispatching and cancelling stay with the supervisor, who runs the crew and the schedule.
+        using var request = CreateRequest(
+            HttpMethod.Post,
+            $"/api/workorders/{Guid.NewGuid()}/{action}",
+            role);
+        request.Content = JsonContent.Create(new { comment = "On its way" });
+
         using var response = await client.SendAsync(request);
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
