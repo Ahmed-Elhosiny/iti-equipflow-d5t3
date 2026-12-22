@@ -14,8 +14,7 @@ namespace EquipFlow.Application.Users.Commands;
 /// audit row still resolves.
 ///
 /// Who may delete whom is decided here, not only on the route, for the same reason the budget review
-/// guard is here: the route can say "Manager or Supervisor" but it cannot say that a Supervisor may
-/// not delete a Manager, and it cannot stop a Manager deleting their own account.
+/// guard is here: the route says Manager, but it cannot stop a Manager deleting their own account.
 /// </remarks>
 public sealed class DeactivateUserCommandHandler(IUserRepository users)
     : IRequestHandler<DeactivateUserCommand, DeactivateUserResult>
@@ -37,16 +36,11 @@ public sealed class DeactivateUserCommandHandler(IUserRepository users)
         }
 
         var actorRole = Roles.Canonical(command.ActorRole);
-        var targetRole = Roles.Canonical(target.Role);
 
         var allowed = actorRole switch
         {
             // A Manager may delete anyone but themselves, and the self case is already refused above.
             Roles.Manager => true,
-
-            // A Supervisor may delete the two roles below them and nobody else: not a Manager, and
-            // not another Supervisor.
-            Roles.Supervisor => targetRole is Roles.Engineer or Roles.Technician,
 
             _ => false
         };
