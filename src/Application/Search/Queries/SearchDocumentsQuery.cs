@@ -19,7 +19,14 @@ public enum RefusalKind
     None = 0,
     NoRelevantPassages = 1,
     AbsentEquipment = 2,
-    OutOfCorpus = 3
+    OutOfCorpus = 3,
+
+    /// <summary>
+    /// The question names a machine that is registered, but no document has been uploaded for it
+    /// yet. A different situation from <see cref="AbsentEquipment"/>, and a different next step:
+    /// the machine is known, its manual is missing.
+    /// </summary>
+    MachineWithoutDocuments = 4
 }
 
 public sealed record SearchDocumentsQueryResult(
