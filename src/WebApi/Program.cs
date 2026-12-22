@@ -185,7 +185,6 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("Technician", policy => policy.RequireRole("Technician"));
     options.AddPolicy("Engineer", policy => policy.RequireRole("Engineer"));
     options.AddPolicy("Manager", policy => policy.RequireRole("Manager"));
-    options.AddPolicy("ManagerOnly", policy => policy.RequireRole("Manager"));
     options.AddPolicy("Supervisor", policy => policy.RequireRole("Supervisor"));
 });
 builder.Services.AddHealthChecks()
