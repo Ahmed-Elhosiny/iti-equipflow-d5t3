@@ -85,9 +85,9 @@ public static class WorkOrderEndpoints
 
         app.MapGet("/api/workorders/pending-approvals", GetPendingApprovals)
             .WithName("GetPendingWorkOrderApprovals")
-            .WithSummary("Get work orders pending supervisor approval")
+            .WithSummary("Get work orders pending engineer approval")
             .WithTags("Work Orders")
-            .RequireAuthorization("Supervisor")
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Engineer))
             .Produces<IEnumerable<WorkOrderDto>>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden);
@@ -106,7 +106,7 @@ public static class WorkOrderEndpoints
         app.MapPost("/api/workorders/{id:guid}/approve", Approve)
             .WithName("ApproveWorkOrder")
             .WithTags("Work Orders")
-            .RequireAuthorization("Supervisor")
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Engineer))
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
@@ -117,7 +117,7 @@ public static class WorkOrderEndpoints
         app.MapPost("/api/workorders/{id:guid}/reject", Reject)
             .WithName("RejectWorkOrder")
             .WithTags("Work Orders")
-            .RequireAuthorization("Supervisor")
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Engineer))
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
@@ -128,8 +128,12 @@ public static class WorkOrderEndpoints
                 app.MapPost("/api/workorders/{id:guid}/edit-and-approve", EditAndApprove)
             .WithName("EditAndApproveWorkOrder")
             .WithSummary("Edit permitted fields and approve a work order")
+            .WithDescription(
+                "Engineer only. This is how a technician's draft is corrected before it is approved: " +
+                "the fields are written and the order is approved in one step, with the correction " +
+                "kept in the audit trail.")
             .WithTags("Work Orders")
-            .RequireAuthorization("Supervisor")
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Engineer))
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
