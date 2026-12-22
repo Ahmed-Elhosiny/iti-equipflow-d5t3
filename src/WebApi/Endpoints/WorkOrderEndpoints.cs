@@ -67,7 +67,7 @@ public static class WorkOrderEndpoints
 
         app.MapGet("/api/workorders/fleet", GetFleet)
             .WithName("SearchFleetWorkOrders")
-            .WithSummary("Search work orders across the whole fleet (Supervisor only)")
+            .WithSummary("Search work orders across the whole fleet (Supervisor and Engineer)")
             .WithDescription(
                 "Server-side filters and paging over every user's work orders. status filters by lifecycle " +
                 "status; equipment matches a case-insensitive fragment of the equipment name or asset " +
@@ -77,7 +77,7 @@ public static class WorkOrderEndpoints
                 "8601 timestamp, are inclusive, and a date-only createdTo covers the whole day. " +
                 "page is 1-based and pageSize is 1-100.")
             .WithTags("Work Orders")
-            .RequireAuthorization(policy => policy.RequireRole(Roles.Supervisor))
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Supervisor, Roles.Engineer))
             .Produces<PagedResult<WorkOrderDto>>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
