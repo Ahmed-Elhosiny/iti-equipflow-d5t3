@@ -28,6 +28,12 @@ public class User
     /// </remarks>
     public void Deactivate() => IsActive = false;
 
+    /// <summary>
+    /// Puts the account back into service. Deactivation is reversible on purpose: it is the default
+    /// way to take someone off the floor, so it has to be undoable.
+    /// </summary>
+    public void Reactivate() => IsActive = true;
+
     public User(
         Guid id,
         string username,
