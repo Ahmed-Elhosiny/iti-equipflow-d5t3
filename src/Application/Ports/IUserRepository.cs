@@ -19,6 +19,16 @@ public interface IUserRepository
     Task<IReadOnlyList<User>> GetAllAsync(CancellationToken ct);
 
     /// <summary>
+    /// Looks up the usernames of a set of accounts in one call, for rows that carry a user id.
+    /// </summary>
+    /// <param name="ids">The accounts to name.</param>
+    /// <param name="ct">Cancellation token for the lookup.</param>
+    /// <returns>Id to username, for the ids that still exist. A missing id is a deleted account.</returns>
+    Task<IReadOnlyDictionary<Guid, string>> GetUsernamesAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken ct);
+
+    /// <summary>
     /// Saves a change to an existing account. Deactivation is the default way to take an account out
     /// of service; a hard delete is only allowed when nothing points at the account.
     /// </summary>
