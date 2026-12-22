@@ -35,7 +35,12 @@ public sealed class CreateUserCommandHandler : IRequestHandler<CreateUserCommand
         // Case-insensitive, so "Ahmed" cannot be created next to "ahmed".
         if (await _userRepository.UsernameExistsAsync(username, cancellationToken))
         {
-            throw new InvalidOperationException($"The username '{username}' is already taken.");
+            // The collision is not only with a live account. Deleting a login deactivates it and
+            // keeps the row, so its username stays reserved and its past work keeps its owner. Say
+            // that, rather than "taken", which reads like a bug next to the deletion confirmation.
+            throw new InvalidOperationException(
+                $"The username '{username}' cannot be used. A deleted login keeps its username so the " +
+                "work it did stays attributed to it, so that name is never reusable. Choose a different name.");
         }
 
         var user = new User(
