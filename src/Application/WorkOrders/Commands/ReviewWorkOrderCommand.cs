@@ -13,4 +13,5 @@ public record ReviewWorkOrderCommand(
     string? EquipmentName = null,
     string? EquipmentAssetNumber = null,
     string? ManualRevision = null,
-    string? Location = null) : IRequest;
+    string? Location = null,
+    string? ReviewerRole = null) : IRequest;
