@@ -107,7 +107,10 @@ public sealed class CreateUserEndpointTests : IClassFixture<EquipFlowWebApplicat
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
         var raw = await response.Content.ReadAsStringAsync();
-        raw.Should().Contain("already taken");
+        // The refusal says the name is reserved by a deleted login, not merely "taken": a manager
+        // who just deleted that login would otherwise read the pair as a bug.
+        raw.Should().Contain("cannot be used");
+        raw.Should().Contain("Choose a different name.");
     }
 
     [Fact]
