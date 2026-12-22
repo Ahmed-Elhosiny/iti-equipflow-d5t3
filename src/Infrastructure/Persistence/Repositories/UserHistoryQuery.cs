@@ -34,4 +34,76 @@ public sealed class UserHistoryQuery(EquipFlowDbContext context) : IUserHistoryQ
             machinesRegistered,
             accountsCreated);
     }
+
+    public async Task<IReadOnlyDictionary<Guid, UserHistory>> CountAllAsync(
+        IReadOnlyCollection<Guid> userIds,
+        CancellationToken ct)
+    {
+        if (userIds.Count == 0)
+        {
+            return new Dictionary<Guid, UserHistory>();
+        }
+
+        var ids = userIds.Select(id => id.ToString()).ToHashSet();
+
+        // One query per table, grouped by the id that names the account. Everything is then
+        // assembled in memory, so the crew list costs seven queries however long it gets.
+        var raised = await context.WorkOrders
+            .Where(order => ids.Contains(order.CreatedBy))
+            .GroupBy(order => order.CreatedBy)
+            .Select(group => new { Id = group.Key, Count = group.Count() })
+            .ToDictionaryAsync(row => row.Id, row => row.Count, ct);
+
+        var decided = await context.WorkOrders
+            .Where(order => order.DecisionBy != null && ids.Contains(order.DecisionBy))
+            .GroupBy(order => order.DecisionBy!)
+            .Select(group => new { Id = group.Key, Count = group.Count() })
+            .ToDictionaryAsync(row => row.Id, row => row.Count, ct);
+
+        var approvals = await context.ApprovalActions
+            .Where(action => ids.Contains(action.ActorUserId))
+            .GroupBy(action => action.ActorUserId)
+            .Select(group => new { Id = group.Key, Count = group.Count() })
+            .ToDictionaryAsync(row => row.Id, row => row.Count, ct);
+
+        var runs = await context.RunSpends
+            .Where(spend => userIds.Contains(spend.UserId))
+            .GroupBy(spend => spend.UserId)
+            .Select(group => new { Id = group.Key, Count = group.Count() })
+            .ToDictionaryAsync(row => row.Id, row => row.Count, ct);
+
+        var conversations = await context.Conversations
+            .Where(conversation => ids.Contains(conversation.UserId))
+            .GroupBy(conversation => conversation.UserId)
+            .Select(group => new { Id = group.Key, Count = group.Count() })
+            .ToDictionaryAsync(row => row.Id, row => row.Count, ct);
+
+        var machines = await context.Equipments
+            .Where(machine => ids.Contains(machine.RegisteredByUserId))
+            .GroupBy(machine => machine.RegisteredByUserId)
+            .Select(group => new { Id = group.Key, Count = group.Count() })
+            .ToDictionaryAsync(row => row.Id, row => row.Count, ct);
+
+        var created = await context.Users
+            .Where(account => account.CreatedByUserId != null && ids.Contains(account.CreatedByUserId))
+            .GroupBy(account => account.CreatedByUserId!)
+            .Select(group => new { Id = group.Key, Count = group.Count() })
+            .ToDictionaryAsync(row => row.Id, row => row.Count, ct);
+
+        var result = new Dictionary<Guid, UserHistory>();
+        foreach (var userId in userIds)
+        {
+            var id = userId.ToString();
+            result[userId] = new UserHistory(
+                raised.GetValueOrDefault(id),
+                decided.GetValueOrDefault(id),
+                approvals.GetValueOrDefault(id),
+                runs.GetValueOrDefault(userId),
+                conversations.GetValueOrDefault(id),
+                machines.GetValueOrDefault(id),
+                created.GetValueOrDefault(id));
+        }
+
+        return result;
+    }
 }

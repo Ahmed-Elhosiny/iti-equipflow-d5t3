@@ -200,6 +200,24 @@ public sealed class DeactivateUserEndpointTests : IClassFixture<EquipFlowWebAppl
     }
 
     [Fact]
+    public async Task CrewList_CarriesTheAttachedCountSoTheScreenCanCloseDeleteBeforeTheClick()
+    {
+        var fresh = await CreateAccountAsync(Roles.Technician, Roles.Manager);
+        var used = await CreateAccountAsync(Roles.Technician, Roles.Manager);
+        await GiveTheAccountAWorkOrderAsync(used.Id);
+
+        var crew = await GetCrewAsync(Roles.Manager);
+
+        var freshRow = crew.Single(entry => entry.GetProperty("id").GetGuid() == fresh.Id);
+        freshRow.GetProperty("attachedCount").GetInt32().Should().Be(0);
+        freshRow.GetProperty("canBeDeleted").GetBoolean().Should().BeTrue();
+
+        var usedRow = crew.Single(entry => entry.GetProperty("id").GetGuid() == used.Id);
+        usedRow.GetProperty("attachedCount").GetInt32().Should().BeGreaterThan(0);
+        usedRow.GetProperty("canBeDeleted").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Delete_OfAnAccountThatCreatedOtherLogins_IsRefused()
     {
         var manager = await CreateAccountAsync(Roles.Manager, Roles.Manager);
