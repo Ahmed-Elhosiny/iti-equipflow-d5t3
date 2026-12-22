@@ -19,7 +19,13 @@ public interface IUserRepository
     Task<IReadOnlyList<User>> GetAllAsync(CancellationToken ct);
 
     /// <summary>
-    /// Saves a change to an existing account. Accounts are never removed, only deactivated.
+    /// Saves a change to an existing account. Deactivation is the default way to take an account out
+    /// of service; a hard delete is only allowed when nothing points at the account.
     /// </summary>
     Task UpdateAsync(User user, CancellationToken ct);
+
+    /// <summary>
+    /// Removes the row. Only for an account with no history attached: the caller checks that first.
+    /// </summary>
+    Task RemoveAsync(User user, CancellationToken ct);
 }
