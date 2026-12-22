@@ -1,5 +1,6 @@
 using EquipFlow.Application.Common;
 using EquipFlow.Application.WorkOrders.Commands;
+using EquipFlow.Application.Ports;
 using EquipFlow.Application.WorkOrders.Ports;
 using MediatR;
 
@@ -9,9 +10,12 @@ public class ReviewWorkOrderCommandHandler : IRequestHandler<ReviewWorkOrderComm
 {
     private readonly IWorkOrderRepository _repository;
 
-    public ReviewWorkOrderCommandHandler(IWorkOrderRepository repository)
+    private readonly IUserRepository _users;
+
+    public ReviewWorkOrderCommandHandler(IWorkOrderRepository repository, IUserRepository users)
     {
         _repository = repository;
+        _users = users;
     }
 
     public async Task Handle(ReviewWorkOrderCommand command, CancellationToken cancellationToken = default)
@@ -21,6 +25,24 @@ public class ReviewWorkOrderCommandHandler : IRequestHandler<ReviewWorkOrderComm
 
         var workOrder = await _repository.GetByIdNoTrackingAsync(command.WorkOrderId, cancellationToken)
             ?? throw new WorkOrderNotFoundException(command.WorkOrderId);
+
+        // Nobody decides their own order, and an order goes to the role its raiser's role routes to.
+        // The endpoint allows both approving roles in, so this is where the conditional rule lands.
+        var raiserRole = Guid.TryParse(workOrder.CreatedBy, out var raiserId)
+            ? (await _users.GetRolesAsync([raiserId], cancellationToken)).GetValueOrDefault(raiserId)
+            : null;
+
+        if (!WorkOrderApprovalRouting.CanDecide(
+                workOrder.CreatedBy,
+                raiserRole,
+                command.ReviewerUserId,
+                command.ReviewerRole))
+        {
+            throw new WorkOrderApprovalNotYoursException(
+                string.Equals(workOrder.CreatedBy, command.ReviewerUserId, StringComparison.OrdinalIgnoreCase)
+                    ? "Nobody decides their own work order."
+                    : "This work order is waiting on the other approving role.");
+        }
 
         switch (command.Decision)
         {
