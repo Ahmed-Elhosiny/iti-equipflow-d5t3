@@ -1,4 +1,5 @@
 using EquipFlow.Application.Common;
+using EquipFlow.Application.Ports;
 using EquipFlow.Application.WorkOrders.Ports;
 using EquipFlow.Domain.Enums;
 using MediatR;
@@ -27,7 +28,7 @@ public static class WorkOrderSearchLimits
     public const int MaxPageSize = 100;
 }
 
-public sealed class SearchWorkOrdersQueryHandler(IWorkOrderRepository repository)
+public sealed class SearchWorkOrdersQueryHandler(IWorkOrderRepository repository, IUserRepository users)
     : IRequestHandler<SearchWorkOrdersQuery, PagedResult<WorkOrderDto>>
 {
     public async Task<PagedResult<WorkOrderDto>> Handle(
@@ -67,9 +68,11 @@ public sealed class SearchWorkOrdersQueryHandler(IWorkOrderRepository repository
             request.PageSize);
 
         var (items, totalCount) = await repository.SearchAsync(criteria, cancellationToken);
+        var names = await CreatorNames.ResolveAsync(users, items, cancellationToken);
 
         return new PagedResult<WorkOrderDto>(
-            items.Select(WorkOrderDto.FromDomain).ToList(),
+            items.Select(workOrder =>
+                WorkOrderDto.FromDomain(workOrder, CreatorNames.NameOf(names, workOrder.CreatedBy), CreatorNames.RoleOf(names, workOrder.CreatedBy))).ToList(),
             request.Page,
             request.PageSize,
             totalCount);
