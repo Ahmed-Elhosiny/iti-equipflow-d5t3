@@ -34,8 +34,11 @@ public sealed class GetUsersQueryHandler(IUserRepository users)
     {
         var accounts = await users.GetAllAsync(cancellationToken);
 
+        // Deactivated accounts stay on the list, marked inactive: the manager needs to see who is
+        // out of service and to be able to bring them back.
         return accounts
-            .Where(account => account.IsActive)
+            .OrderByDescending(account => account.IsActive)
+            .ThenBy(account => account.Username, StringComparer.OrdinalIgnoreCase)
             .Select(account => new UserAccountDto(
                 account.Id,
                 account.Username,
