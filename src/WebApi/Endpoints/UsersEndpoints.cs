@@ -45,29 +45,128 @@ public static class UsersEndpoints
             .WithTags("Users")
             .WithSummary("List the accounts a manager can see")
             .WithDescription(
-                "Manager only. Returns id, username, role and whether the account is " +
-                "active. Read only: there is no route that edits, deactivates or deletes an account.")
+                "Manager only. Returns id, username, role and whether the account is active, with " +
+                "active accounts first. Read only.")
             .RequireAuthorization(policy => policy.RequireRole(Roles.Manager))
             .Produces<IReadOnlyList<UserAccountDto>>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden);
 
-        app.MapDelete("/api/users/{id:guid}", DeactivateUser)
+        app.MapPost("/api/users/{id:guid}/deactivate", DeactivateUser)
             .WithName("DeactivateUser")
             .WithTags("Users")
-            .WithSummary("Delete an account by deactivating it")
+            .WithSummary("Take an account out of service, reversibly")
             .WithDescription(
-                "Manager only. Deleting deactivates the account: it can no longer sign " +
-                "in, a token it already holds stops working, and it leaves the crew list. Nothing is " +
-                "removed, so the documents, work orders and spend it is named on stay attributed to " +
-                "it. A Manager may delete anyone except themselves; nobody may delete themselves.")
+                "Manager only, and the default way to remove somebody. The account can no longer " +
+                "sign in, a token it already holds stops working, and it stays on the crew list " +
+                "marked inactive. Nothing is removed, so the work orders, approvals and spend it is " +
+                "named on stay attributed to it, and its username stays reserved. Reactivate brings " +
+                "it back.")
             .RequireAuthorization(policy => policy.RequireRole(Roles.Manager))
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
+        app.MapPost("/api/users/{id:guid}/reactivate", ReactivateUser)
+            .WithName("ReactivateUser")
+            .WithTags("Users")
+            .WithSummary("Put a deactivated account back into service")
+            .WithDescription(
+                "Manager only. The account can sign in again and leaves the inactive mark on the " +
+                "crew list. Reactivating an account that is already active changes nothing.")
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Manager))
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        app.MapDelete("/api/users/{id:guid}", DeleteUser)
+            .WithName("DeleteUser")
+            .WithTags("Users")
+            .WithSummary("Delete an account outright, when nothing points at it")
+            .WithDescription(
+                "Manager only. Refused with 409 when anything at all is attached to the account: work " +
+                "orders it raised or decided, approval actions, runs, spend rows, conversations, " +
+                "machines it registered, or logins it created. The refusal names the counts, because " +
+                "the ids that point at an account carry no foreign key and a delete would orphan them " +
+                "silently. Deactivate instead, which keeps the row and the attribution. A manager " +
+                "cannot delete their own account.")
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Manager))
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
         return app;
+    }
+
+    private static async Task<IResult> ReactivateUser(
+        Guid id,
+        ClaimsPrincipal user,
+        ISender sender,
+        CancellationToken cancellationToken)
+    {
+        var actorRole = user.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
+
+        try
+        {
+            await sender.Send(new ReactivateUserCommand(id, actorRole), cancellationToken);
+            return Results.NoContent();
+        }
+        catch (UserNotFoundException)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status404NotFound,
+                title: "No account has that id.");
+        }
+        catch (UserDeletionNotAllowedException exception)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status403Forbidden,
+                title: exception.Message);
+        }
+    }
+
+    private static async Task<IResult> DeleteUser(
+        Guid id,
+        ClaimsPrincipal user,
+        ISender sender,
+        CancellationToken cancellationToken)
+    {
+        var actorId = user.GetUserId();
+        if (!actorId.HasValue)
+        {
+            return Results.Unauthorized();
+        }
+
+        var actorRole = user.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
+
+        try
+        {
+            await sender.Send(new DeleteUserCommand(id, actorId.Value, actorRole), cancellationToken);
+            return Results.NoContent();
+        }
+        catch (UserNotFoundException)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status404NotFound,
+                title: "No account has that id.");
+        }
+        catch (UserHasHistoryException exception)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status409Conflict,
+                title: "That account still has work attached",
+                detail: exception.Message);
+        }
+        catch (UserDeletionNotAllowedException exception)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status403Forbidden,
+                title: exception.Message);
+        }
     }
 
     private static async Task<IResult> DeactivateUser(
