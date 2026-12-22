@@ -400,6 +400,7 @@ app.MapMaintenanceEndpoints();
 app.MapWorkOrderEndpoints();
 app.MapConversationEndpoints();
 app.MapUsersEndpoints();
+app.MapMachinesEndpoints();
 
 app.Run();
 

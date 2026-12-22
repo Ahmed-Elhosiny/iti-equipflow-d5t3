@@ -90,14 +90,14 @@ public sealed class SearchDocumentsQueryHandler
     {
         // A machine the corpus has no document for is refused here, before retrieval and before
         // any score is computed. This is the check a relevance threshold cannot make.
-        var absentEquipment = await _scopeGate.FindAbsentEquipmentAsync(
+        var scopeRefusal = await _scopeGate.FindAbsentEquipmentAsync(
             request.QueryText,
             cancellationToken);
-        if (absentEquipment is not null)
+        if (scopeRefusal is not null)
         {
-            return SearchDocumentsQueryResult.Refused(
-                CorpusScopeGate.RefusalReason(absentEquipment),
-                RefusalKind.AbsentEquipment);
+            // The gate already decided which of the two refusals this is: an unknown machine, or a
+            // registered one whose documents have not been uploaded yet.
+            return SearchDocumentsQueryResult.Refused(scopeRefusal.Reason, scopeRefusal.Kind);
         }
 
         // The second half of the same check: a question that shares no content word with the plant
