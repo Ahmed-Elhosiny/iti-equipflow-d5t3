@@ -29,6 +29,17 @@ public interface IUserRepository
         CancellationToken ct);
 
     /// <summary>
+    /// Looks up the roles of a set of accounts in one call, so a rule that depends on the raiser's
+    /// role does not cost a query per row.
+    /// </summary>
+    /// <param name="ids">The accounts to look up.</param>
+    /// <param name="ct">Cancellation token for the lookup.</param>
+    /// <returns>Id to role, for the ids that still exist.</returns>
+    Task<IReadOnlyDictionary<Guid, string>> GetRolesAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken ct);
+
+    /// <summary>
     /// Saves a change to an existing account. Deactivation is the default way to take an account out
     /// of service; a hard delete is only allowed when nothing points at the account.
     /// </summary>
