@@ -48,7 +48,7 @@ public sealed class DeactivateUserEndpointTests : IClassFixture<EquipFlowWebAppl
     [Fact]
     public async Task Delete_AsManager_OfTheirOwnAccount_IsRefused()
     {
-        var account = await CreateAccountAsync(Roles.Manager, Roles.Supervisor);
+        var account = await CreateAccountAsync(Roles.Manager, Roles.Manager);
 
         using var response = await DeleteAsync(account.Id, Roles.Manager, account.Id);
 
@@ -57,41 +57,10 @@ public sealed class DeactivateUserEndpointTests : IClassFixture<EquipFlowWebAppl
     }
 
     [Fact]
-    public async Task Delete_AsSupervisor_OfAnEngineer_Succeeds()
+    public async Task Delete_AsSupervisor_OfAnEngineer_IsRefused()
     {
+        // Accounts belong to the manager, so a supervisor cannot delete anyone, the crew included.
         var account = await CreateAccountAsync(Roles.Engineer, Roles.Manager);
-
-        using var response = await DeleteAsync(account.Id, Roles.Supervisor, Guid.NewGuid());
-
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
-        (await LoadAccountAsync(account.Id))!.IsActive.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task Delete_AsSupervisor_OfATechnician_Succeeds()
-    {
-        var account = await CreateAccountAsync(Roles.Technician, Roles.Manager);
-
-        using var response = await DeleteAsync(account.Id, Roles.Supervisor, Guid.NewGuid());
-
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
-    }
-
-    [Fact]
-    public async Task Delete_AsSupervisor_OfAManager_IsRefused()
-    {
-        var account = await CreateAccountAsync(Roles.Manager, Roles.Supervisor);
-
-        using var response = await DeleteAsync(account.Id, Roles.Supervisor, Guid.NewGuid());
-
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await LoadAccountAsync(account.Id))!.IsActive.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task Delete_AsSupervisor_OfAnotherSupervisor_IsRefused()
-    {
-        var account = await CreateAccountAsync(Roles.Supervisor, Roles.Supervisor);
 
         using var response = await DeleteAsync(account.Id, Roles.Supervisor, Guid.NewGuid());
 
@@ -103,7 +72,7 @@ public sealed class DeactivateUserEndpointTests : IClassFixture<EquipFlowWebAppl
     public async Task Delete_AsManager_OfASupervisor_Succeeds()
     {
         // A Manager may delete anyone but themselves, a Supervisor included.
-        var account = await CreateAccountAsync(Roles.Supervisor, Roles.Supervisor);
+        var account = await CreateAccountAsync(Roles.Supervisor, Roles.Manager);
 
         using var response = await DeleteAsync(account.Id, Roles.Manager, Guid.NewGuid());
 
@@ -113,6 +82,7 @@ public sealed class DeactivateUserEndpointTests : IClassFixture<EquipFlowWebAppl
     [Theory]
     [InlineData(Roles.Technician)]
     [InlineData(Roles.Engineer)]
+    [InlineData(Roles.Supervisor)]
     public async Task Delete_WhenTheCallerMayNotManageAccounts_Returns403(string actorRole)
     {
         var account = await CreateAccountAsync(Roles.Technician, Roles.Manager);

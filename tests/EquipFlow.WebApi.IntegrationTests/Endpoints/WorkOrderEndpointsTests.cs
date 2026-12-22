@@ -80,6 +80,37 @@ public sealed class WorkOrderEndpointsTests : IClassFixture<EquipFlowWebApplicat
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
+    [Fact]
+    public async Task CreateWorkOrder_AsManager_Returns403()
+    {
+        // The manager keeps accounts, allowance and the machine registry, and raises no work orders.
+        using var request = CreateRequest(HttpMethod.Post, "/api/workorders", "Manager");
+        request.Content = JsonContent.Create(new
+        {
+            title = "Pump vibrating",
+            symptom = "Vibration at the bearing",
+            equipmentName = "P-101"
+        });
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task SubmitWorkOrder_AsManager_Returns403()
+    {
+        var workOrder = await AddWorkOrderAsync(CurrentUserId.ToString(), "Submitted by a manager");
+
+        using var request = CreateRequest(
+            HttpMethod.Post,
+            $"/api/workorders/{workOrder.Id}/submit",
+            "Manager");
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
     private async Task<WorkOrder> AddWorkOrderAsync(string createdBy, string title)
     {
         var workOrder = new WorkOrder(title, "Symptom", "Equipment", createdBy);

@@ -24,8 +24,7 @@ public sealed class GetUsersEndpointTests : IClassFixture<EquipFlowWebApplicatio
 
     [Theory]
     [InlineData(Roles.Manager)]
-    [InlineData(Roles.Supervisor)]
-    public async Task GetUsers_AsManagerOrSupervisor_ReturnsTheCrewWithoutCredentials(string actorRole)
+    public async Task GetUsers_AsManager_ReturnsTheCrewWithoutCredentials(string actorRole)
     {
         var username = await CreateTechnicianAsync();
 
@@ -57,6 +56,7 @@ public sealed class GetUsersEndpointTests : IClassFixture<EquipFlowWebApplicatio
     [Theory]
     [InlineData(Roles.Technician)]
     [InlineData(Roles.Engineer)]
+    [InlineData(Roles.Supervisor)]
     public async Task GetUsers_WhenTheCallerMayNotManageAccounts_Returns403(string actorRole)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/users");

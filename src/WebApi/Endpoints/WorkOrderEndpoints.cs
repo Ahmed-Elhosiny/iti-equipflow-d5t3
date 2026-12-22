@@ -18,7 +18,7 @@ public static class WorkOrderEndpoints
             .WithName("CreateWorkOrder")
             .WithSummary("Create a new draft work order")
             .WithTags("Work Orders")
-            .RequireAuthorization(policy => policy.RequireRole("Technician", "Engineer", "Manager"))
+            .RequireAuthorization(policy => policy.RequireRole("Technician", "Engineer"))
             .Produces<Guid>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
@@ -67,7 +67,7 @@ public static class WorkOrderEndpoints
 
         app.MapGet("/api/workorders/fleet", GetFleet)
             .WithName("SearchFleetWorkOrders")
-            .WithSummary("Search work orders across the whole fleet (Manager and Supervisor only)")
+            .WithSummary("Search work orders across the whole fleet (Supervisor only)")
             .WithDescription(
                 "Server-side filters and paging over every user's work orders. status filters by lifecycle " +
                 "status; equipment matches a case-insensitive fragment of the equipment name or asset " +
@@ -77,7 +77,7 @@ public static class WorkOrderEndpoints
                 "8601 timestamp, are inclusive, and a date-only createdTo covers the whole day. " +
                 "page is 1-based and pageSize is 1-100.")
             .WithTags("Work Orders")
-            .RequireAuthorization(policy => policy.RequireRole(Roles.Manager, Roles.Supervisor))
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Supervisor))
             .Produces<PagedResult<WorkOrderDto>>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
@@ -95,7 +95,7 @@ public static class WorkOrderEndpoints
         app.MapPost("/api/workorders/{id:guid}/submit", Submit)
             .WithName("SubmitWorkOrder")
             .WithTags("Work Orders")
-            .RequireAuthorization(policy => policy.RequireRole("Technician", "Engineer", "Manager"))
+            .RequireAuthorization(policy => policy.RequireRole("Technician", "Engineer"))
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)

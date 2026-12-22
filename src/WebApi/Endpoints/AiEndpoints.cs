@@ -22,7 +22,10 @@ public static class AiEndpoints
             .WithName("Chat")
             .WithTags("Chat")
             .WithSummary("Conversational AI entry point with SSE streaming")
-            .RequireAuthorization()
+            .RequireAuthorization(policy => policy.RequireRole(
+                "Technician",
+                "Engineer",
+                "Supervisor"))
             .RequireRateLimiting("fixed_ai")
             .Produces(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status402PaymentRequired)
@@ -35,7 +38,7 @@ public static class AiEndpoints
             .RequireAuthorization(policy => policy.RequireRole(
                 "Technician",
                 "Engineer",
-                "Manager"))
+                "Supervisor"))
             .RequireRateLimiting("fixed_ai")
             .Produces<AnalyzeMaintenanceResponse>(StatusCodes.Status200OK)
             .Produces<BudgetRefusalDto>(StatusCodes.Status402PaymentRequired)

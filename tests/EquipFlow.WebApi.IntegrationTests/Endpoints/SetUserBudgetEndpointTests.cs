@@ -24,8 +24,7 @@ public sealed class SetUserBudgetEndpointTests : IClassFixture<EquipFlowWebAppli
 
     [Theory]
     [InlineData(Roles.Manager)]
-    [InlineData(Roles.Supervisor)]
-    public async Task SetUserBudget_AsManagerOrSupervisor_ReturnsTheNewLimit(string actorRole)
+    public async Task SetUserBudget_AsManager_ReturnsTheNewLimit(string actorRole)
     {
         var target = Guid.NewGuid();
         using var request = CreateRequest(actorRole, target, 0.01m);
@@ -45,6 +44,7 @@ public sealed class SetUserBudgetEndpointTests : IClassFixture<EquipFlowWebAppli
     [Theory]
     [InlineData(Roles.Technician)]
     [InlineData(Roles.Engineer)]
+    [InlineData(Roles.Supervisor)]
     public async Task SetUserBudget_WhenTheCallerMayNotSetBudgets_Returns403(string actorRole)
     {
         using var request = CreateRequest(actorRole, Guid.NewGuid(), 0.01m);

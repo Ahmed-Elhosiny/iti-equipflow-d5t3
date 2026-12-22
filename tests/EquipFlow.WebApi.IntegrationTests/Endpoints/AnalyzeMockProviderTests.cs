@@ -49,6 +49,45 @@ public sealed class AnalyzeMockProviderTests : IClassFixture<MockProviderWebAppl
         body.TryGetProperty("diagnosticPlan", out _).Should().BeFalse();
         body.GetProperty("status").GetInt32().Should().Be(503);
     }
+
+    [Fact]
+    public async Task Analyze_AsSupervisor_ReachesTheDiagnosisPath()
+    {
+        // The supervisor runs the diagnosis. This provider reports Mock, so the answer is the
+        // provider refusal, not a role refusal.
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/ai/analyze")
+        {
+            Content = JsonContent.Create(new
+            {
+                symptomDescription = "Pump P-101 is overheating and vibrating",
+                equipmentIdHint = "P-101"
+            })
+        };
+        request.Headers.Add(TestAuthHandler.RoleHeader, "Supervisor");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+    }
+
+    [Fact]
+    public async Task Analyze_AsManager_Returns403()
+    {
+        // The manager has no tools.
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/ai/analyze")
+        {
+            Content = JsonContent.Create(new
+            {
+                symptomDescription = "Pump P-101 is overheating and vibrating",
+                equipmentIdHint = "P-101"
+            })
+        };
+        request.Headers.Add(TestAuthHandler.RoleHeader, "Manager");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
 }
 
 /// <summary>

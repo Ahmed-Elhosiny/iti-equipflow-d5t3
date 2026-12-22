@@ -413,11 +413,28 @@ public sealed class ChatAskEndpointTests
     }
 
     [Fact]
-    public async Task Ask_WithSupervisorRole_ReturnsForbidden()
+    public async Task Ask_WithSupervisorRole_IsAllowedToAsk()
     {
+        // The supervisor asks the manuals like the crew does; adding to the corpus is his, but so
+        // is the question.
         using var factory = new ChatAskWebApplicationFactory();
         using var client = factory.CreateClient();
-        using var request = CreateRequest("How do I inspect the pump?", role: "Supervisor");
+        using var request = CreateRequest("uncovered question", role: "Supervisor");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        body.RootElement.GetProperty("isRefusal").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Ask_WithManagerRole_ReturnsForbidden()
+    {
+        // The manager runs accounts, allowance and the machine registry, and none of the tools.
+        using var factory = new ChatAskWebApplicationFactory();
+        using var client = factory.CreateClient();
+        using var request = CreateRequest("How do I inspect the pump?", role: "Manager");
 
         using var response = await client.SendAsync(request);
 

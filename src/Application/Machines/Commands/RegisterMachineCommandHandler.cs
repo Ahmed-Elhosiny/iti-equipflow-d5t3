@@ -36,7 +36,7 @@ public sealed partial class RegisterMachineCommandHandler(IEquipmentRepository e
         CancellationToken cancellationToken)
     {
         var actorRole = Roles.Canonical(command.ActorRole);
-        if (actorRole is not (Roles.Manager or Roles.Supervisor))
+        if (!string.Equals(actorRole, Roles.Manager, StringComparison.Ordinal))
         {
             throw new MachineRegistrationNotAllowedException(command.ActorRole);
         }

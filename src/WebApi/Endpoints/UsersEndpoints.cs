@@ -32,9 +32,8 @@ public static class UsersEndpoints
             .WithTags("Users")
             .WithSummary("Create an account for a technician, engineer, manager or supervisor")
             .WithDescription(
-                "Manager or Supervisor only. A Manager may create Technician, Engineer and Manager accounts; " +
-                "only a Supervisor may create another Supervisor.")
-            .RequireAuthorization(policy => policy.RequireRole(Roles.Manager, Roles.Supervisor))
+                "Manager only. A Manager may create Technician, Engineer, Manager and Supervisor accounts.")
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Manager))
             .Produces<CreateUserResponse>(StatusCodes.Status201Created)
             .ProducesValidationProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -44,11 +43,11 @@ public static class UsersEndpoints
         app.MapGet("/api/users", GetUsers)
             .WithName("GetUsers")
             .WithTags("Users")
-            .WithSummary("List the accounts a manager or supervisor can see")
+            .WithSummary("List the accounts a manager can see")
             .WithDescription(
-                "Manager or Supervisor only. Returns id, username, role and whether the account is " +
+                "Manager only. Returns id, username, role and whether the account is " +
                 "active. Read only: there is no route that edits, deactivates or deletes an account.")
-            .RequireAuthorization(policy => policy.RequireRole(Roles.Manager, Roles.Supervisor))
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Manager))
             .Produces<IReadOnlyList<UserAccountDto>>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden);
@@ -58,12 +57,11 @@ public static class UsersEndpoints
             .WithTags("Users")
             .WithSummary("Delete an account by deactivating it")
             .WithDescription(
-                "Manager or Supervisor only. Deleting deactivates the account: it can no longer sign " +
+                "Manager only. Deleting deactivates the account: it can no longer sign " +
                 "in, a token it already holds stops working, and it leaves the crew list. Nothing is " +
                 "removed, so the documents, work orders and spend it is named on stay attributed to " +
-                "it. A Manager may delete anyone except themselves; a Supervisor may delete an " +
-                "Engineer or a Technician; nobody may delete themselves.")
-            .RequireAuthorization(policy => policy.RequireRole(Roles.Manager, Roles.Supervisor))
+                "it. A Manager may delete anyone except themselves; nobody may delete themselves.")
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Manager))
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -179,12 +177,12 @@ public static class UsersEndpoints
         }
 
         if (string.Equals(requestedRole, Roles.Supervisor, StringComparison.Ordinal)
-            && !string.Equals(actorRole, Roles.Supervisor, StringComparison.Ordinal))
+            && !string.Equals(actorRole, Roles.Manager, StringComparison.Ordinal))
         {
             return Results.Problem(
                 statusCode: StatusCodes.Status403Forbidden,
                 title: "Supervisor account",
-                detail: "Only a supervisor can create a supervisor account.");
+                detail: "Only a manager can create a supervisor account.");
         }
 
         try

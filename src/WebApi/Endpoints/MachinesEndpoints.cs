@@ -12,7 +12,7 @@ namespace EquipFlow.WebApi.Endpoints;
 /// </summary>
 /// <remarks>
 /// Reading is open to every signed-in account, because knowing what machines exist is not privileged.
-/// Adding is a Manager or Supervisor action, enforced on the route and again in the handler.
+/// Adding is a Manager action, enforced on the route and again in the handler.
 /// </remarks>
 public static class MachinesEndpoints
 {
@@ -37,11 +37,11 @@ public static class MachinesEndpoints
             .WithTags("Machines")
             .WithSummary("Add a machine to the registry")
             .WithDescription(
-                "Manager or Supervisor only. The tag has to look like K-501, because that is the shape " +
+                "Manager only. The tag has to look like K-501, because that is the shape " +
                 "a question names and the shape the refusal gate reads. A registered machine with no " +
                 "documents is refused with 'no documents have been uploaded for it yet' rather than " +
                 "as an unknown machine.")
-            .RequireAuthorization(policy => policy.RequireRole(Roles.Manager, Roles.Supervisor))
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Manager))
             .Produces<MachineDto>(StatusCodes.Status201Created)
             .ProducesValidationProblem(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)

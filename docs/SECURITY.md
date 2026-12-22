@@ -13,7 +13,7 @@ EquipFlow is designed with a "Defense in Depth" strategy, addressing both tradit
 ### 2.1 Broken Access Control
 - **Authentication:** JWT Bearer tokens are required for all protected endpoints.
 - **Role-Based Access Control (RBAC):** Enforced server-side via ASP.NET Core Authorization policies. Roles include `Technician`, `Engineer`, `Manager`, and `Supervisor`. UI hiding is never relied upon.
-- **Object-Level Authorization:** Users can only access their own Work Orders, Budgets, and Run traces. Managers/Supervisors have fleet-wide visibility.
+- **Object-Level Authorization:** Users can only access their own Work Orders, Budgets, and Run traces. Supervisors have fleet-wide visibility; the Manager has no operational reads.
 - **Approval Gates:** Only users with the `Supervisor` role can approve, reject, or edit-and-approve Work Orders for dispatch.
 
 ### 2.2 Cryptographic Failures

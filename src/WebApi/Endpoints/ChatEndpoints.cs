@@ -29,7 +29,7 @@ public static class ChatEndpoints
             .RequireAuthorization(policy => policy.RequireRole(
                 "Technician",
                 "Engineer",
-                "Manager"))
+                "Supervisor"))
             .RequireRateLimiting("fixed_ai")
             .Produces<ChatAskResponse>(StatusCodes.Status200OK)
             .Produces<BudgetRefusalDto>(StatusCodes.Status402PaymentRequired)

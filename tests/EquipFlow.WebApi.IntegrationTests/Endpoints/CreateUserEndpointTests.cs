@@ -25,12 +25,10 @@ public sealed class CreateUserEndpointTests : IClassFixture<EquipFlowWebApplicat
     }
 
     [Theory]
-    [InlineData(Roles.Supervisor, Roles.Technician)]
-    [InlineData(Roles.Supervisor, Roles.Engineer)]
-    [InlineData(Roles.Supervisor, Roles.Manager)]
     [InlineData(Roles.Manager, Roles.Technician)]
     [InlineData(Roles.Manager, Roles.Engineer)]
     [InlineData(Roles.Manager, Roles.Manager)]
+    [InlineData(Roles.Manager, Roles.Supervisor)]
     public async Task CreateUser_WhenActorMayCreateThatRole_Returns201WithIdUsernameAndRole(
         string actorRole,
         string targetRole)
@@ -69,6 +67,7 @@ public sealed class CreateUserEndpointTests : IClassFixture<EquipFlowWebApplicat
     [Theory]
     [InlineData(Roles.Technician)]
     [InlineData(Roles.Engineer)]
+    [InlineData(Roles.Supervisor)]
     public async Task CreateUser_WhenActorMayNotCreateAccounts_Returns403AndCreatesNothing(string actorRole)
     {
         var username = NewUsername();
@@ -81,31 +80,29 @@ public sealed class CreateUserEndpointTests : IClassFixture<EquipFlowWebApplicat
     }
 
     [Fact]
-    public async Task CreateUser_WhenManagerTriesToCreateASupervisor_Returns403AndCreatesNothing()
+    public async Task CreateUser_WhenASupervisorTriesToCreateASupervisor_Returns403AndCreatesNothing()
     {
+        // Accounts are the manager's now, so the one role that can mint a supervisor is the manager.
         var username = NewUsername();
-        using var request = CreateRequest(Roles.Manager, username, ValidPassword, Roles.Supervisor);
+        using var request = CreateRequest(Roles.Supervisor, username, ValidPassword, Roles.Supervisor);
 
         using var response = await client.SendAsync(request);
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await FindUserAsync(username)).Should().BeNull();
-
-        var raw = await response.Content.ReadAsStringAsync();
-        raw.Should().Contain("Only a supervisor can create a supervisor account.");
     }
 
     [Fact]
     public async Task CreateUser_WhenUsernameAlreadyExists_Returns409()
     {
         var username = NewUsername();
-        using (var first = CreateRequest(Roles.Supervisor, username, ValidPassword, Roles.Technician))
+        using (var first = CreateRequest(Roles.Manager, username, ValidPassword, Roles.Technician))
         using (var firstResponse = await client.SendAsync(first))
         {
             firstResponse.StatusCode.Should().Be(HttpStatusCode.Created);
         }
 
-        using var request = CreateRequest(Roles.Supervisor, username, "another-password-2026", Roles.Engineer);
+        using var request = CreateRequest(Roles.Manager, username, "another-password-2026", Roles.Engineer);
         using var response = await client.SendAsync(request);
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
@@ -117,14 +114,14 @@ public sealed class CreateUserEndpointTests : IClassFixture<EquipFlowWebApplicat
     public async Task CreateUser_WhenUsernameDiffersOnlyByCase_Returns409()
     {
         var username = NewUsername();
-        using (var first = CreateRequest(Roles.Supervisor, username, ValidPassword, Roles.Technician))
+        using (var first = CreateRequest(Roles.Manager, username, ValidPassword, Roles.Technician))
         using (var firstResponse = await client.SendAsync(first))
         {
             firstResponse.StatusCode.Should().Be(HttpStatusCode.Created);
         }
 
         using var request = CreateRequest(
-            Roles.Supervisor,
+            Roles.Manager,
             username.ToUpperInvariant(),
             ValidPassword,
             Roles.Technician);
@@ -147,7 +144,7 @@ public sealed class CreateUserEndpointTests : IClassFixture<EquipFlowWebApplicat
         string role,
         string expectedField)
     {
-        using var request = CreateRequest(Roles.Supervisor, username, password, role);
+        using var request = CreateRequest(Roles.Manager, username, password, role);
 
         using var response = await client.SendAsync(request);
 
@@ -164,7 +161,7 @@ public sealed class CreateUserEndpointTests : IClassFixture<EquipFlowWebApplicat
     public async Task CreateUser_WhenPasswordMatchesUsername_Returns400()
     {
         var username = NewUsername();
-        using var request = CreateRequest(Roles.Supervisor, username, username, Roles.Technician);
+        using var request = CreateRequest(Roles.Manager, username, username, Roles.Technician);
 
         using var response = await client.SendAsync(request);
 

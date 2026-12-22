@@ -29,7 +29,7 @@ public static class CostGovernorEndpoints
         endpoints.MapGet("/api/budgets", GetAllBudgets)
             .WithName("GetAllBudgets")
             .WithSummary("Get all user budgets")
-            .RequireAuthorization(policy => policy.RequireRole("Manager", "Supervisor"));
+            .RequireAuthorization(policy => policy.RequireRole("Manager"));
 
         endpoints.MapGet("/api/cost/spend", GetMySpend)
             .WithName("GetMySpend")
@@ -41,7 +41,7 @@ public static class CostGovernorEndpoints
             .WithName("RequestBudgetIncrease")
             .WithSummary("Ask for a higher allowance (Engineer and Technician only)")
             .WithDescription(
-                "A Manager or a Supervisor sets a limit outright through PUT /api/budgets/{userId} " +
+                "A Manager sets a limit outright through PUT /api/budgets/{userId} " +
                 "and so cannot ask for one, which would otherwise let them approve their own ask.")
             .RequireAuthorization(policy => policy.RequireRole("Engineer", "Technician"));
 
@@ -51,17 +51,17 @@ public static class CostGovernorEndpoints
 
         endpoints.MapPost("/api/budgets/increase-requests/{id}/review", ReviewBudgetRequest)
             .WithName("ReviewBudgetRequest")
-            .RequireAuthorization(policy => policy.RequireRole("Supervisor", "Manager"));
+            .RequireAuthorization(policy => policy.RequireRole("Manager"));
 
         endpoints.MapPut("/api/budgets/{userId:guid}", SetUserBudget)
             .WithName("SetUserBudget")
-            .WithSummary("Set a user's budget limit to an absolute amount (Manager/Supervisor only)")
+            .WithSummary("Set a user's budget limit to an absolute amount (Manager only)")
             .WithDescription(
                 "Sets the limit, creating the budget if the user has none. It may be set above or " +
                 "below what the user has already spent; setting it below makes the next ask refused " +
                 "with 402 until the limit is raised or the period resets. Consumed spend is not " +
                 "rewritten.")
-            .RequireAuthorization(policy => policy.RequireRole("Manager", "Supervisor"))
+            .RequireAuthorization(policy => policy.RequireRole("Manager"))
             .Produces<UserBudgetDto>(StatusCodes.Status200OK)
             .ProducesValidationProblem(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
@@ -69,8 +69,8 @@ public static class CostGovernorEndpoints
 
         endpoints.MapGet("/api/budgets/increase-requests/pending", GetPendingBudgetRequests)
             .WithName("GetPendingBudgetRequests")
-            .WithSummary("Get all pending budget increase requests (Supervisor/Manager only)")
-            .RequireAuthorization(policy => policy.RequireRole("Supervisor", "Manager"));
+            .WithSummary("Get all pending budget increase requests (Manager only)")
+            .RequireAuthorization(policy => policy.RequireRole("Manager"));
 
         return endpoints;
     }

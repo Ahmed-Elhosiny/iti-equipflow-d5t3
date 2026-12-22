@@ -27,14 +27,14 @@ public sealed class IngestDocumentTests : IClassFixture<DocumentWebApplicationFa
     }
 
     [Fact]
-    public async Task IngestDocument_AsManager_ReturnsCreated()
+    public async Task IngestDocument_AsSupervisor_ReturnsCreated()
     {
         using var content = CreateMultipartContent("manual.pdf", [0x25, 0x50, 0x44, 0x46]);
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/documents")
         {
             Content = content
         };
-        request.Headers.Add(TestAuthHandler.RoleHeader, "Manager");
+        request.Headers.Add(TestAuthHandler.RoleHeader, "Supervisor");
 
         using var response = await client.SendAsync(request);
 
@@ -44,15 +44,18 @@ public sealed class IngestDocumentTests : IClassFixture<DocumentWebApplicationFa
         body!.Id.Should().NotBeEmpty();
     }
 
-    [Fact]
-    public async Task IngestDocument_AsTechnician_ReturnsForbidden()
+    [Theory]
+    [InlineData("Technician")]
+    [InlineData("Engineer")]
+    [InlineData("Manager")]
+    public async Task IngestDocument_FromARoleThatDoesNotAddManuals_ReturnsForbidden(string role)
     {
         using var content = CreateMultipartContent("manual.pdf", [0x25, 0x50, 0x44, 0x46]);
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/documents")
         {
             Content = content
         };
-        request.Headers.Add(TestAuthHandler.RoleHeader, "Technician");
+        request.Headers.Add(TestAuthHandler.RoleHeader, role);
 
         using var response = await client.SendAsync(request);
 
@@ -71,7 +74,7 @@ public sealed class IngestDocumentTests : IClassFixture<DocumentWebApplicationFa
         {
             Content = content
         };
-        request.Headers.Add(TestAuthHandler.RoleHeader, "Manager");
+        request.Headers.Add(TestAuthHandler.RoleHeader, "Supervisor");
 
         using var response = await client.SendAsync(request);
 
@@ -97,7 +100,7 @@ public sealed class IngestDocumentTests : IClassFixture<DocumentWebApplicationFa
         {
             Content = content
         };
-        request.Headers.Add(TestAuthHandler.RoleHeader, "Manager");
+        request.Headers.Add(TestAuthHandler.RoleHeader, "Supervisor");
 
         using var response = await client.SendAsync(request);
 
