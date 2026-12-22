@@ -491,6 +491,51 @@ public sealed class WorkOrderFleetEndpointsTests : IClassFixture<EquipFlowWebApp
         return workOrder;
     }
 
+    [Fact]
+    public async Task Fleet_NamesThePersonWhoRaisedTheOrder()
+    {
+        var equipment = UniqueEquipment();
+        var username = "raiser-" + Guid.NewGuid().ToString("N")[..8];
+        await SeedAccountAsync(TechnicianId, username);
+        await SeedAsync(NewSubmittedWorkOrder(TechnicianId, equipment, "Raised by a named person"));
+
+        using var request = CreateRequest(HttpMethod.Get, "/api/workorders/fleet", "Supervisor", TechnicianId);
+        using var response = await client.SendAsync(request);
+
+        var body = await ReadPageAsync(response);
+        var row = body.Items.Single(item => item.EquipmentName == equipment);
+        row.CreatedByUsername.Should().Be(username);
+    }
+
+    [Fact]
+    public async Task Fleet_LeavesTheNameNullWhenTheCreatorNoLongerExists()
+    {
+        var equipment = UniqueEquipment();
+        await SeedAsync(NewSubmittedWorkOrder(Guid.NewGuid(), equipment, "Raised by a deleted login"));
+
+        using var request = CreateRequest(HttpMethod.Get, "/api/workorders/fleet", "Supervisor", TechnicianId);
+        using var response = await client.SendAsync(request);
+
+        var body = await ReadPageAsync(response);
+        var row = body.Items.Single(item => item.EquipmentName == equipment);
+
+        // Null, not a made-up person: the screen has to say it does not know, not invent a colleague.
+        row.CreatedByUsername.Should().BeNull();
+    }
+
+    private async Task SeedAccountAsync(Guid id, string username)
+    {
+        using var scope = factory.Services.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<EquipFlowDbContext>();
+        if (dbContext.Users.Any(account => account.Id == id))
+        {
+            return;
+        }
+
+        dbContext.Users.Add(new User(id, username, "hash", "Technician"));
+        await dbContext.SaveChangesAsync();
+    }
+
     private async Task<WorkOrder> SeedAsync(WorkOrder workOrder, DateTimeOffset? createdAtUtc = null)
     {
         using var scope = factory.Services.CreateScope();

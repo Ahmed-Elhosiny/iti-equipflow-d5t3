@@ -84,7 +84,6 @@ public sealed class WorkOrderEndpointsTests : IClassFixture<EquipFlowWebApplicat
     [Theory]
     [InlineData("Technician")]
     [InlineData("Manager")]
-    [InlineData("Supervisor")]
     public async Task GetPendingApprovals_WhenTheCallerDoesNotApprove_Returns403(string role)
     {
         using var request = CreateRequest(
@@ -118,11 +117,10 @@ public sealed class WorkOrderEndpointsTests : IClassFixture<EquipFlowWebApplicat
     [Theory]
     [InlineData("approve", "Technician")]
     [InlineData("approve", "Manager")]
-    [InlineData("approve", "Supervisor")]
     [InlineData("reject", "Technician")]
-    [InlineData("reject", "Supervisor")]
+    [InlineData("reject", "Manager")]
     [InlineData("edit-and-approve", "Technician")]
-    [InlineData("edit-and-approve", "Supervisor")]
+    [InlineData("edit-and-approve", "Manager")]
     public async Task DecideWorkOrder_WhenTheCallerDoesNotApprove_Returns403(string action, string role)
     {
         using var request = CreateRequest(
