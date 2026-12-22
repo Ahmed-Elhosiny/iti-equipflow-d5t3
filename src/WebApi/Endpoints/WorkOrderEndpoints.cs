@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using EquipFlow.Application.Common;
+using EquipFlow.Application.WorkOrders;
 using EquipFlow.Application.WorkOrders.Commands;
 using EquipFlow.Application.WorkOrders.Queries;
 using EquipFlow.Domain.Constants;
@@ -85,9 +86,12 @@ public static class WorkOrderEndpoints
 
         app.MapGet("/api/workorders/pending-approvals", GetPendingApprovals)
             .WithName("GetPendingWorkOrderApprovals")
-            .WithSummary("Get work orders pending engineer approval")
+            .WithSummary("Get the work orders waiting on this caller's decision")
+            .WithDescription(
+                "Routed rather than shared: an order an Engineer raised waits on a Supervisor, everything " +
+                "else waits on an Engineer, and nobody's own order is in their queue.")
             .WithTags("Work Orders")
-            .RequireAuthorization(policy => policy.RequireRole(Roles.Engineer))
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Engineer, Roles.Supervisor))
             .Produces<IEnumerable<WorkOrderDto>>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden);
@@ -106,7 +110,7 @@ public static class WorkOrderEndpoints
         app.MapPost("/api/workorders/{id:guid}/approve", Approve)
             .WithName("ApproveWorkOrder")
             .WithTags("Work Orders")
-            .RequireAuthorization(policy => policy.RequireRole(Roles.Engineer))
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Engineer, Roles.Supervisor))
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
@@ -117,7 +121,7 @@ public static class WorkOrderEndpoints
         app.MapPost("/api/workorders/{id:guid}/reject", Reject)
             .WithName("RejectWorkOrder")
             .WithTags("Work Orders")
-            .RequireAuthorization(policy => policy.RequireRole(Roles.Engineer))
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Engineer, Roles.Supervisor))
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
@@ -133,7 +137,7 @@ public static class WorkOrderEndpoints
                 "the fields are written and the order is approved in one step, with the correction " +
                 "kept in the audit trail.")
             .WithTags("Work Orders")
-            .RequireAuthorization(policy => policy.RequireRole(Roles.Engineer))
+            .RequireAuthorization(policy => policy.RequireRole(Roles.Engineer, Roles.Supervisor))
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
@@ -219,6 +223,13 @@ public static class WorkOrderEndpoints
         {
             return Results.NotFound(exception.Message);
         }
+        catch (WorkOrderApprovalNotYoursException exception)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status403Forbidden,
+                title: "Not yours to decide",
+                detail: exception.Message);
+        }
         catch (ArgumentException exception)
         {
             return Results.BadRequest(exception.Message);
@@ -299,6 +310,13 @@ public static class WorkOrderEndpoints
         {
             return Results.NotFound(exception.Message);
         }
+        catch (WorkOrderApprovalNotYoursException exception)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status403Forbidden,
+                title: "Not yours to decide",
+                detail: exception.Message);
+        }
     }
 
     private static async Task<IResult> GetByUser(
@@ -320,11 +338,14 @@ public static class WorkOrderEndpoints
     }
 
     private static async Task<IResult> GetPendingApprovals(
+        ClaimsPrincipal user,
         ISender sender,
         CancellationToken cancellationToken)
     {
         var workOrders = await sender.Send(
-            new GetPendingApprovalsQuery(),
+            new GetPendingApprovalsQuery(
+                user.GetUserId()?.ToString() ?? string.Empty,
+                user.FindFirstValue(System.Security.Claims.ClaimTypes.Role) ?? string.Empty),
             cancellationToken);
         return Results.Ok(workOrders);
     }
@@ -412,7 +433,8 @@ public static class WorkOrderEndpoints
                 WorkOrderReviewDecision.Approve,
                 GetUserId(httpContext) ?? string.Empty,
                 request?.Comment,
-                GetCorrelationId(httpContext)),
+                GetCorrelationId(httpContext),
+                ReviewerRole: GetUserRole(httpContext)),
             cancellationToken);
 
     private static Task<IResult> Reject(
@@ -452,7 +474,8 @@ public static class WorkOrderEndpoints
                 request?.EquipmentName,
                 request?.EquipmentAssetNumber,
                 request?.ManualRevision,
-                request?.Location),
+                request?.Location,
+                GetUserRole(httpContext)),
             cancellationToken);
     private static Task<IResult> Dispatch(
         Guid id,
@@ -516,6 +539,13 @@ public static class WorkOrderEndpoints
         {
             return Results.NotFound(exception.Message);
         }
+        catch (WorkOrderApprovalNotYoursException exception)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status403Forbidden,
+                title: "Not yours to decide",
+                detail: exception.Message);
+        }
         catch (InvalidOperationException exception)
         {
             return Results.Conflict(exception.Message);
@@ -528,6 +558,9 @@ public static class WorkOrderEndpoints
 
     private static string? GetUserId(HttpContext httpContext) =>
         httpContext.User.GetUserId()?.ToString();
+
+    private static string? GetUserRole(HttpContext httpContext) =>
+        httpContext.User.FindFirstValue(System.Security.Claims.ClaimTypes.Role);
 
     private static string? GetCorrelationId(HttpContext httpContext) =>
         httpContext.Items[CorrelationIdMiddleware.ItemKey]?.ToString();
