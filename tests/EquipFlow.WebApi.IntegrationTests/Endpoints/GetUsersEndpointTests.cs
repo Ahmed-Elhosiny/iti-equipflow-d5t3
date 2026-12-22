@@ -47,10 +47,12 @@ public sealed class GetUsersEndpointTests : IClassFixture<EquipFlowWebApplicatio
         created.GetProperty("role").GetString().Should().Be(Roles.Technician);
         created.GetProperty("isActive").GetBoolean().Should().BeTrue();
 
-        // The list carries no password, no hash, and nothing beyond the four fields.
+        // The list carries no password, no hash, and nothing beyond these six fields. The last two
+        // are the count of rows that name the account and whether that leaves it deletable, so the
+        // screen can close the delete button and say why before anyone clicks it.
         raw.ToLowerInvariant().Should().NotContain("password");
         created.EnumerateObject().Select(property => property.Name).Should().BeEquivalentTo(
-            ["id", "username", "role", "isActive"]);
+            ["id", "username", "role", "isActive", "attachedCount", "canBeDeleted"]);
     }
 
     [Theory]
