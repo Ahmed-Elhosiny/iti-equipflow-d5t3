@@ -83,6 +83,16 @@ public sealed class WorkOrderRepository(EquipFlowDbContext context) : IWorkOrder
             query = query.Where(workOrder => workOrder.Status == criteria.Status.Value);
         }
 
+        // A draft belongs to the person writing it until they submit it. Nobody else sees it, fleet
+        // role or not: an unfinished note is not a work order yet.
+        if (!string.IsNullOrWhiteSpace(criteria.DraftsVisibleToUserId))
+        {
+            var draftOwner = criteria.DraftsVisibleToUserId.ToLowerInvariant();
+            query = query.Where(workOrder =>
+                workOrder.Status != WorkOrderStatus.Draft ||
+                workOrder.CreatedBy.ToLower() == draftOwner);
+        }
+
         if (!string.IsNullOrWhiteSpace(criteria.Equipment))
         {
             // Lower-cased on both sides so the comparison behaves the same on PostgreSQL, where

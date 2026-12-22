@@ -25,7 +25,16 @@ public sealed class GetWorkOrderByIdQueryHandler(IWorkOrderRepository repository
         var isFleetRole = string.Equals(request.RequestingUserRole, "Supervisor", StringComparison.OrdinalIgnoreCase) ||
                           string.Equals(request.RequestingUserRole, "Engineer", StringComparison.OrdinalIgnoreCase);
 
-        if (!isFleetRole && !string.Equals(workOrder.CreatedBy, request.RequestingUserId, StringComparison.OrdinalIgnoreCase))
+        var isAuthor = string.Equals(workOrder.CreatedBy, request.RequestingUserId, StringComparison.OrdinalIgnoreCase);
+
+        // A draft is visible to the person writing it and to nobody else, so fleet visibility does
+        // not open someone else's unfinished work.
+        if (workOrder.Status == EquipFlow.Domain.Enums.WorkOrderStatus.Draft && !isAuthor)
+        {
+            throw new WorkOrderNotFoundException(request.WorkOrderId);
+        }
+
+        if (!isFleetRole && !isAuthor)
         {
             throw new WorkOrderNotFoundException(request.WorkOrderId);
         }

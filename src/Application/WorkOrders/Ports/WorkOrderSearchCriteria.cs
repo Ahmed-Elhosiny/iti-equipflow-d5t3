@@ -16,6 +16,10 @@ namespace EquipFlow.Application.WorkOrders.Ports;
 /// Only orders this user decided: either the latest decision on the order, or any approval action
 /// they recorded, so an order they approved stays in their view after someone else cancels it.
 /// </param>
+/// <param name="DraftsVisibleToUserId">
+/// The only account whose drafts the search may return. A draft is work its author has not
+/// finished writing, so it is visible to that author alone, whatever the reader's role.
+/// </param>
 /// <param name="Page">1-based page number.</param>
 /// <param name="PageSize">Rows per page.</param>
 public sealed record WorkOrderSearchCriteria(
@@ -25,5 +29,6 @@ public sealed record WorkOrderSearchCriteria(
     DateTimeOffset? CreatedFromInclusiveUtc,
     DateTimeOffset? CreatedToExclusiveUtc,
     string? DecidedByUserId,
+    string? DraftsVisibleToUserId,
     int Page,
     int PageSize);
