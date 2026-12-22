@@ -11,7 +11,7 @@ using Xunit;
 namespace EquipFlow.WebApi.IntegrationTests.Endpoints;
 
 /// <summary>
-/// The machines page: everyone can read it, a Manager or Supervisor can add to it, and what is added
+/// The machines page: everyone can read it, a Manager can add to it, and what is added
 /// is what the refusal path uses to tell "no documents yet" from "unknown machine".
 /// </summary>
 public sealed class MachinesEndpointTests : IClassFixture<EquipFlowWebApplicationFactory>
@@ -66,8 +66,7 @@ public sealed class MachinesEndpointTests : IClassFixture<EquipFlowWebApplicatio
 
     [Theory]
     [InlineData(Roles.Manager)]
-    [InlineData(Roles.Supervisor)]
-    public async Task PostMachines_AsAManagerOrSupervisor_AddsItAndTheListShowsIt(string role)
+    public async Task PostMachines_AsAManager_AddsItAndTheListShowsIt(string role)
     {
         var tag = UniqueTag();
 
@@ -95,6 +94,7 @@ public sealed class MachinesEndpointTests : IClassFixture<EquipFlowWebApplicatio
     [Theory]
     [InlineData(Roles.Technician)]
     [InlineData(Roles.Engineer)]
+    [InlineData(Roles.Supervisor)]
     public async Task PostMachines_WhenTheCallerMayNotAddOne_Returns403(string role)
     {
         using var post = Request(HttpMethod.Post, "/api/machines", role);

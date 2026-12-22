@@ -119,8 +119,8 @@ public sealed class CostGovernorEndpointsTests : IClassFixture<EquipFlowWebAppli
     [InlineData("Manager")]
     public async Task RequestBudgetIncrease_FromARoleThatSetsLimitsDirectly_IsForbidden(string role)
     {
-        // A Manager or a Supervisor sets a limit outright, so asking for one would only give them a
-        // request they could then approve themselves.
+        // A Manager sets a limit outright, and a Supervisor has no allowance to raise, so asking
+        // would only give them a request nobody may approve for them.
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/budgets/me/increase-request")
         {
             Content = JsonContent.Create(new { Amount = 250m, Reason = "More headroom" }),
@@ -187,7 +187,7 @@ public sealed class CostGovernorEndpointsTests : IClassFixture<EquipFlowWebAppli
             await dbContext.SaveChangesAsync();
         }
 
-        using var review = ReviewRequest(request.Id, reviewerId: otherUserId, "Supervisor");
+        using var review = ReviewRequest(request.Id, reviewerId: otherUserId, "Manager");
         using var response = await client.SendAsync(review);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);

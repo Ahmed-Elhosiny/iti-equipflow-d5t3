@@ -66,8 +66,7 @@ public sealed class WorkOrderFleetEndpointsTests : IClassFixture<EquipFlowWebApp
 
     [Theory]
     [InlineData("Supervisor")]
-    [InlineData("Manager")]
-    public async Task Fleet_ReturnsOrdersFromEveryUser_ForFleetRoles(string role)
+    public async Task Fleet_ReturnsOrdersFromEveryUser_ForTheSupervisor(string role)
     {
         var equipment = UniqueEquipment();
         await SeedAsync(NewWorkOrder(TechnicianId, equipment, "Raised by a technician"));
@@ -120,7 +119,7 @@ public sealed class WorkOrderFleetEndpointsTests : IClassFixture<EquipFlowWebApp
         using var request = CreateRequest(
             HttpMethod.Get,
             $"/api/workorders/fleet?equipment={equipment}&createdBy={OtherTechnicianId}",
-            "Manager",
+            "Supervisor",
             SupervisorId);
         using var response = await client.SendAsync(request);
 
