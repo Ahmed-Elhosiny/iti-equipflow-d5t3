@@ -4,11 +4,11 @@ namespace EquipFlow.Application.Machines.Exceptions;
 /// Thrown when an account that may not change the registry tries to.
 /// </summary>
 /// <remarks>
-/// The route already limits creation to Manager and Supervisor; this is the same rule applied in the
+/// The route already limits creation to the Manager; this is the same rule applied in the
 /// handler, like the budget review and account deletion guards.
 /// </remarks>
 public sealed class MachineRegistrationNotAllowedException(string role)
-    : Exception("Only a Manager or a Supervisor may add a machine.")
+    : Exception("Only a Manager may add a machine.")
 {
     /// <summary>Gets the role that tried.</summary>
     public string Role { get; } = role;

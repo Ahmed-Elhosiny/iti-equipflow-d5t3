@@ -9,7 +9,7 @@ using MediatR;
 namespace EquipFlow.WebApi.Endpoints;
 
 /// <summary>
-/// Maps the account routes. Accounts are only ever created by a Manager or a Supervisor who is
+/// Maps the account routes. Accounts are only ever created by a Manager who is
 /// already signed in; there is no public sign-up path, and the only other route reads the list.
 /// </summary>
 public static class UsersEndpoints
@@ -199,7 +199,7 @@ public static class UsersEndpoints
         {
             return Results.Problem(
                 statusCode: StatusCodes.Status409Conflict,
-                title: "Username already taken",
+                title: "Username cannot be used",
                 detail: exception.Message);
         }
         catch (ArgumentException exception)
