@@ -1,32 +1,42 @@
 using EquipFlow.Application.Search.Ports;
+using EquipFlow.Application.Search.Queries;
 using Microsoft.Extensions.Logging;
 
 namespace EquipFlow.Application.Search.Services;
 
 /// <summary>
-/// Refuses a question that names a machine the corpus has no document for, before retrieval runs.
+/// Refuses a question that names a machine the corpus cannot answer for, before retrieval runs.
 /// </summary>
 /// <remarks>
-/// The check reads the question and the corpus only. It never looks at a relevance score, so a
-/// lower threshold cannot let another machine's manual through: the question names K-501, no
-/// document mentions K-501, and the answer is a refusal instead of the nearest pump's torque table.
+/// The check reads the question, the corpus and the machine registry only. It never looks at a
+/// relevance score, so a lower threshold cannot let another machine's manual through.
+///
+/// It distinguishes two situations that used to read the same. A tag nobody has registered is an
+/// unknown machine: the question is about something this plant does not have. A tag that is
+/// registered but has no documents is a known machine with a missing manual, and saying so is more
+/// use to the person asking than telling them the equipment is unknown.
 /// </remarks>
 public sealed class CorpusScopeGate
 {
     private readonly ICorpusTagLookup _tagLookup;
+    private readonly IMachineRegistry? _registry;
     private readonly ILogger<CorpusScopeGate>? _logger;
 
-    public CorpusScopeGate(ICorpusTagLookup tagLookup, ILogger<CorpusScopeGate>? logger = null)
+    public CorpusScopeGate(
+        ICorpusTagLookup tagLookup,
+        IMachineRegistry? registry = null,
+        ILogger<CorpusScopeGate>? logger = null)
     {
         _tagLookup = tagLookup ?? throw new ArgumentNullException(nameof(tagLookup));
+        _registry = registry;
         _logger = logger;
     }
 
     /// <summary>
-    /// Returns the first equipment tag named in <paramref name="queryText"/> that the corpus does
-    /// not mention, or null when every named machine is in the corpus or none is named.
+    /// Returns the refusal the question earns when it names a machine the corpus cannot answer for,
+    /// or null when every named machine has documents or none is named.
     /// </summary>
-    public async Task<string?> FindAbsentEquipmentAsync(
+    public async Task<ScopeRefusal?> FindAbsentEquipmentAsync(
         string? queryText,
         CancellationToken cancellationToken = default)
     {
@@ -54,7 +64,43 @@ public sealed class CorpusScopeGate
             return null;
         }
 
-        return tags.FirstOrDefault(tag => !known.Contains(tag));
+        var absent = tags.FirstOrDefault(tag => !known.Contains(tag));
+        if (absent is null)
+        {
+            return null;
+        }
+
+        if (await IsRegisteredAsync(absent, cancellationToken))
+        {
+            return new ScopeRefusal(
+                absent,
+                RefusalKind.MachineWithoutDocuments,
+                NoDocumentsYetReason(absent));
+        }
+
+        return new ScopeRefusal(absent, RefusalKind.AbsentEquipment, RefusalReason(absent));
+    }
+
+    private async Task<bool> IsRegisteredAsync(string tag, CancellationToken cancellationToken)
+    {
+        if (_registry is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var registered = await _registry.FindRegisteredAsync([tag], cancellationToken);
+            return registered.Contains(tag);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // A registry that cannot be read must not change a refusal that was already correct:
+            // without it the question is refused as an unknown machine, which is what it was
+            // before the registry existed.
+            _logger?.LogWarning(exception, "The machine registry could not be read; refusing {Tag} as unknown.", tag);
+            return false;
+        }
     }
 
     /// <summary>
@@ -62,4 +108,18 @@ public sealed class CorpusScopeGate
     /// </summary>
     public static string RefusalReason(string tag) =>
         $"No document in the corpus covers equipment '{tag}'. The plant documents describe other machines, so this question is refused rather than answered from another machine's manual.";
+
+    /// <summary>
+    /// The refusal for a machine that is registered but has no documents yet.
+    /// </summary>
+    public static string NoDocumentsYetReason(string tag) =>
+        $"'{tag}' is registered as a machine, but no documents have been uploaded for it yet. Add its manual and ask again.";
 }
+
+/// <summary>
+/// Why a question was refused at the corpus gate.
+/// </summary>
+/// <param name="Tag">The machine the question named.</param>
+/// <param name="Kind">Which of the two situations it is.</param>
+/// <param name="Reason">The sentence the answer screen shows.</param>
+public sealed record ScopeRefusal(string Tag, RefusalKind Kind, string Reason);
