@@ -25,6 +25,9 @@ public sealed record UserHistory(
     int MachinesRegistered,
     int AccountsCreated)
 {
+    /// <summary>Gets the counts for an account nothing points at.</summary>
+    public static UserHistory None { get; } = new(0, 0, 0, 0, 0, 0, 0);
+
     /// <summary>Gets the total number of rows that point at the account.</summary>
     public int Total =>
         WorkOrdersRaised + WorkOrdersDecided + ApprovalActions + Runs + Conversations +
@@ -68,4 +71,18 @@ public interface IUserHistoryQuery
     /// <param name="userId">The account to look up.</param>
     /// <param name="ct">Cancellation token for the lookup.</param>
     Task<UserHistory> CountAsync(Guid userId, CancellationToken ct);
+
+    /// <summary>
+    /// Counts every row that points at any of these accounts, for a whole crew list in one pass.
+    /// </summary>
+    /// <remarks>
+    /// Seven grouped queries in total, not seven per account: the crew list is read on every visit
+    /// to the accounts screen, and a per-account loop would make that screen N+1.
+    /// </remarks>
+    /// <param name="userIds">The accounts to count for.</param>
+    /// <param name="ct">Cancellation token for the lookup.</param>
+    /// <returns>One entry per account asked for, zeroed where nothing points at it.</returns>
+    Task<IReadOnlyDictionary<Guid, UserHistory>> CountAllAsync(
+        IReadOnlyCollection<Guid> userIds,
+        CancellationToken ct);
 }
