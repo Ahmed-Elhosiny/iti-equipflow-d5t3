@@ -1,3 +1,4 @@
+using EquipFlow.Application.Ports;
 using EquipFlow.Application.WorkOrders.Ports;
 using EquipFlow.Application.Common;
 using EquipFlow.Domain.Entities;
@@ -8,7 +9,7 @@ namespace EquipFlow.Application.WorkOrders.Queries;
 
 public sealed record GetWorkOrderByIdQuery(Guid WorkOrderId, string RequestingUserId, string RequestingUserRole) : IRequest<WorkOrderDto>;
 
-public sealed class GetWorkOrderByIdQueryHandler(IWorkOrderRepository repository)
+public sealed class GetWorkOrderByIdQueryHandler(IWorkOrderRepository repository, IUserRepository users)
     : IRequestHandler<GetWorkOrderByIdQuery, WorkOrderDto>
 {
     public async Task<WorkOrderDto> Handle(
@@ -39,7 +40,11 @@ public sealed class GetWorkOrderByIdQueryHandler(IWorkOrderRepository repository
             throw new WorkOrderNotFoundException(request.WorkOrderId);
         }
 
-        return WorkOrderDto.FromDomain(workOrder);
+        var names = await CreatorNames.ResolveAsync(users, [workOrder], cancellationToken);
+        return WorkOrderDto.FromDomain(
+            workOrder,
+            CreatorNames.NameOf(names, workOrder.CreatedBy),
+            CreatorNames.RoleOf(names, workOrder.CreatedBy));
     }
 }
 
@@ -70,6 +75,8 @@ public sealed record WorkOrderDto(
     string? Location,
     WorkOrderStatus Status,
     string CreatedBy,
+    string? CreatedByUsername,
+    string? CreatedByRole,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset UpdatedAtUtc,
     string? DecisionBy,
@@ -78,7 +85,22 @@ public sealed record WorkOrderDto(
     IReadOnlyCollection<SafetyPrerequisiteDto> SafetyPrerequisites,
     IReadOnlyCollection<ApprovalActionDto> ApprovalActions)
 {
-    public static WorkOrderDto FromDomain(WorkOrder workOrder) => new(
+    /// <summary>
+    /// Builds the row. The username is passed in rather than looked up here, because a list of rows
+    /// resolves every name in one query and this mapper cannot.
+    /// </summary>
+    /// <param name="workOrder">The order to map.</param>
+    /// <param name="createdByRole">
+    /// The raiser's role, which decides who approves: an Engineer's order goes to the Supervisor.
+    /// </param>
+    /// <param name="createdByUsername">
+    /// The account's username, or null when the id no longer resolves to an account. Null is the
+    /// honest answer for a deleted login: the screen must not invent a person.
+    /// </param>
+    public static WorkOrderDto FromDomain(
+        WorkOrder workOrder,
+        string? createdByUsername = null,
+        string? createdByRole = null) => new(
         workOrder.Id,
         workOrder.Title,
         workOrder.Symptom,
@@ -88,6 +110,8 @@ public sealed record WorkOrderDto(
         workOrder.Location,
         workOrder.Status,
         workOrder.CreatedBy,
+        createdByUsername,
+        createdByRole,
         workOrder.CreatedAtUtc,
         workOrder.UpdatedAtUtc,
         workOrder.DecisionBy,

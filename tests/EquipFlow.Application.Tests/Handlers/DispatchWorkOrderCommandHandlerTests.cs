@@ -2,6 +2,7 @@ using EquipFlow.Application.Common;
 using EquipFlow.Application.Tests.Fakes;
 using EquipFlow.Application.WorkOrders.Commands;
 using EquipFlow.Application.WorkOrders.Handlers;
+using EquipFlow.Domain.Constants;
 using EquipFlow.Domain.Enums;
 
 namespace EquipFlow.Application.Tests.Handlers;
@@ -63,12 +64,12 @@ public class DispatchWorkOrderCommandHandlerTests
             "Test User");
         await submitHandler.Handle(submitCommand);
 
-        var reviewHandler = new ReviewWorkOrderCommandHandler(repository);
+        var reviewHandler = new ReviewWorkOrderCommandHandler(repository, new FakeUserRepository());
         var reviewCommand = new ReviewWorkOrderCommand(
             workOrderId,
             WorkOrderReviewDecision.Approve,
             "Approver User",
-            null);
+            null, ReviewerRole: Roles.Engineer);
         await reviewHandler.Handle(reviewCommand);
 
         var command = new DispatchWorkOrderCommand(
@@ -125,12 +126,12 @@ public class DispatchWorkOrderCommandHandlerTests
             "Test User");
         await submitHandler.Handle(submitCommand);
 
-        var reviewHandler = new ReviewWorkOrderCommandHandler(repository);
+        var reviewHandler = new ReviewWorkOrderCommandHandler(repository, new FakeUserRepository());
         var reviewCommand = new ReviewWorkOrderCommand(
             workOrderId,
             WorkOrderReviewDecision.Approve,
             "Approver User",
-            null);
+            null, ReviewerRole: Roles.Engineer);
         await reviewHandler.Handle(reviewCommand);
 
         var command = new DispatchWorkOrderCommand(
@@ -212,12 +213,12 @@ public class DispatchWorkOrderCommandHandlerTests
             "Test User");
         await submitHandler.Handle(submitCommand);
 
-        var reviewHandler = new ReviewWorkOrderCommandHandler(repository);
+        var reviewHandler = new ReviewWorkOrderCommandHandler(repository, new FakeUserRepository());
         var reviewCommand = new ReviewWorkOrderCommand(
             workOrderId,
             WorkOrderReviewDecision.Approve,
             "Approver User",
-            null);
+            null, ReviewerRole: Roles.Engineer);
         await reviewHandler.Handle(reviewCommand);
 
         var command = new DispatchWorkOrderCommand(

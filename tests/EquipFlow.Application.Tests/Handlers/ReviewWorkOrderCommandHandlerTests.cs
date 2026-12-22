@@ -1,7 +1,10 @@
 using EquipFlow.Application.Common;
 using EquipFlow.Application.Tests.Fakes;
+using EquipFlow.Application.WorkOrders;
 using EquipFlow.Application.WorkOrders.Commands;
 using EquipFlow.Application.WorkOrders.Handlers;
+using EquipFlow.Domain.Constants;
+using EquipFlow.Domain.Entities;
 using EquipFlow.Domain.Enums;
 
 namespace EquipFlow.Application.Tests.Handlers;
@@ -13,12 +16,13 @@ public class ReviewWorkOrderCommandHandlerTests
     {
         // Arrange
         var repository = new FakeWorkOrderRepository();
-        var handler = new ReviewWorkOrderCommandHandler(repository);
+        var handler = new ReviewWorkOrderCommandHandler(repository, new FakeUserRepository());
         var command = new ReviewWorkOrderCommand(
             Guid.NewGuid(),
             WorkOrderReviewDecision.Approve,
             "Test User",
-            null);
+            null,
+            ReviewerRole: Roles.Engineer);
 
         // Act & Assert
         await Assert.ThrowsAsync<WorkOrderNotFoundException>(() => handler.Handle(command));
@@ -29,7 +33,7 @@ public class ReviewWorkOrderCommandHandlerTests
     {
         // Arrange
         var repository = new FakeWorkOrderRepository();
-        var reviewHandler = new ReviewWorkOrderCommandHandler(repository);
+        var reviewHandler = new ReviewWorkOrderCommandHandler(repository, new FakeUserRepository());
         
         // First create a work order and submit it for approval
         var createHandler = new CreateWorkOrderCommandHandler(repository);
@@ -69,7 +73,8 @@ public class ReviewWorkOrderCommandHandlerTests
             workOrderId,
             WorkOrderReviewDecision.Approve,
             "Approver User",
-            "Looks good");
+            "Looks good",
+            ReviewerRole: Roles.Engineer);
 
         // Act
         await reviewHandler.Handle(command);
@@ -87,7 +92,7 @@ public class ReviewWorkOrderCommandHandlerTests
     {
         // Arrange
         var repository = new FakeWorkOrderRepository();
-        var reviewHandler = new ReviewWorkOrderCommandHandler(repository);
+        var reviewHandler = new ReviewWorkOrderCommandHandler(repository, new FakeUserRepository());
         
         // First create a work order and submit it for approval
         var createHandler = new CreateWorkOrderCommandHandler(repository);
@@ -127,7 +132,8 @@ public class ReviewWorkOrderCommandHandlerTests
             workOrderId,
             WorkOrderReviewDecision.Approve,
             "Approver User",
-            null);
+            null,
+            ReviewerRole: Roles.Engineer);
 
         // Act
         await reviewHandler.Handle(command);
@@ -144,7 +150,7 @@ public class ReviewWorkOrderCommandHandlerTests
     {
         // Arrange
         var repository = new FakeWorkOrderRepository();
-        var reviewHandler = new ReviewWorkOrderCommandHandler(repository);
+        var reviewHandler = new ReviewWorkOrderCommandHandler(repository, new FakeUserRepository());
         
         // First create a work order and submit it for approval
         var createHandler = new CreateWorkOrderCommandHandler(repository);
@@ -184,7 +190,8 @@ public class ReviewWorkOrderCommandHandlerTests
             workOrderId,
             WorkOrderReviewDecision.Reject,
             "Reviewer User",
-            "Needs more work");
+            "Needs more work",
+            ReviewerRole: Roles.Engineer);
 
         // Act
         await reviewHandler.Handle(command);
@@ -202,7 +209,7 @@ public class ReviewWorkOrderCommandHandlerTests
     {
         // Arrange
         var repository = new FakeWorkOrderRepository();
-        var reviewHandler = new ReviewWorkOrderCommandHandler(repository);
+        var reviewHandler = new ReviewWorkOrderCommandHandler(repository, new FakeUserRepository());
         
         // First create a work order and submit it for approval
         var createHandler = new CreateWorkOrderCommandHandler(repository);
@@ -242,7 +249,8 @@ public class ReviewWorkOrderCommandHandlerTests
             workOrderId,
             WorkOrderReviewDecision.Reject,
             "Reviewer User",
-            null);
+            null,
+            ReviewerRole: Roles.Engineer);
 
         // Act
         await reviewHandler.Handle(command);
@@ -259,7 +267,7 @@ public class ReviewWorkOrderCommandHandlerTests
     {
         // Arrange
         var repository = new FakeWorkOrderRepository();
-        var reviewHandler = new ReviewWorkOrderCommandHandler(repository);
+        var reviewHandler = new ReviewWorkOrderCommandHandler(repository, new FakeUserRepository());
         
         // First create a work order but don't submit it (it stays in Draft)
         var createHandler = new CreateWorkOrderCommandHandler(repository);
@@ -274,7 +282,8 @@ public class ReviewWorkOrderCommandHandlerTests
             workOrderId,
             WorkOrderReviewDecision.Approve,
             "Approver User",
-            null);
+            null,
+            ReviewerRole: Roles.Engineer);
 
         // Act & Assert
         await Assert.ThrowsAsync<InvalidOperationException>(() => reviewHandler.Handle(command));
@@ -285,7 +294,7 @@ public class ReviewWorkOrderCommandHandlerTests
     {
         // Arrange
         var repository = new FakeWorkOrderRepository();
-        var reviewHandler = new ReviewWorkOrderCommandHandler(repository);
+        var reviewHandler = new ReviewWorkOrderCommandHandler(repository, new FakeUserRepository());
         
         // First create a work order and submit it for approval
         var createHandler = new CreateWorkOrderCommandHandler(repository);
@@ -325,7 +334,8 @@ public class ReviewWorkOrderCommandHandlerTests
             workOrderId,
             WorkOrderReviewDecision.Approve,
             "Approver User",
-            null);
+            null,
+            ReviewerRole: Roles.Engineer);
 
         // Act
         await reviewHandler.Handle(command);
@@ -339,12 +349,13 @@ public class ReviewWorkOrderCommandHandlerTests
     {
         // Arrange
         var repository = new FakeWorkOrderRepository();
-        var handler = new ReviewWorkOrderCommandHandler(repository);
+        var handler = new ReviewWorkOrderCommandHandler(repository, new FakeUserRepository());
         var command = new ReviewWorkOrderCommand(
             Guid.NewGuid(),
             WorkOrderReviewDecision.Approve,
             "",
-            null);
+            null,
+            ReviewerRole: Roles.Engineer);
 
         // Act & Assert
         await Assert.ThrowsAsync<ArgumentException>(() => handler.Handle(command));
@@ -355,7 +366,7 @@ public class ReviewWorkOrderCommandHandlerTests
     {
         // Arrange
         var repository = new FakeWorkOrderRepository();
-        var reviewHandler = new ReviewWorkOrderCommandHandler(repository);
+        var reviewHandler = new ReviewWorkOrderCommandHandler(repository, new FakeUserRepository());
         
         var createHandler = new CreateWorkOrderCommandHandler(repository);
         var createCommand = new CreateWorkOrderCommand("Test Title", "Test Symptom", "Test Equipment", "Test User");
@@ -384,7 +395,8 @@ public class ReviewWorkOrderCommandHandlerTests
             null, // CorrelationId
             "New Title",
             "New Symptom",
-            null, null, null, null);
+            null, null, null, null,
+            ReviewerRole: Roles.Engineer);
 
         // Act
         await reviewHandler.Handle(command);
@@ -403,7 +415,7 @@ public class ReviewWorkOrderCommandHandlerTests
     {
         // Arrange
         var repository = new FakeWorkOrderRepository();
-        var reviewHandler = new ReviewWorkOrderCommandHandler(repository);
+        var reviewHandler = new ReviewWorkOrderCommandHandler(repository, new FakeUserRepository());
         
         var createHandler = new CreateWorkOrderCommandHandler(repository);
         var createCommand = new CreateWorkOrderCommand("Test Title", "Test Symptom", "Test Equipment", "Test User");
@@ -431,7 +443,8 @@ public class ReviewWorkOrderCommandHandlerTests
             null,
             null,
             "New Title",
-            null, null, null, null, null);
+            null, null, null, null, null,
+            ReviewerRole: Roles.Engineer);
 
         // Act
         await reviewHandler.Handle(command);
@@ -442,5 +455,124 @@ public class ReviewWorkOrderCommandHandlerTests
         var editedAction = Assert.Single(savedWorkOrder.ApprovalActions.Where(a => a.ActionType == ApprovalActionType.EditedAndApproved));
         Assert.Equal("Approver User", editedAction.ActorUserId);
         Assert.Contains("Edited: Title", editedAction.Comment);
+    }
+
+    /// <summary>
+    /// A submitted order raised by <paramref name="raiserId"/>, ready for a decision.
+    /// </summary>
+    private static async Task<Guid> SubmittedOrderAsync(
+        FakeWorkOrderRepository repository,
+        Guid raiserId,
+        string raiserName)
+    {
+        var createHandler = new CreateWorkOrderCommandHandler(repository);
+        var workOrderId = await createHandler.Handle(new CreateWorkOrderCommand(
+            "Test Title",
+            "Test Symptom",
+            "Test Equipment",
+            raiserId.ToString()));
+
+        var addHandler = new AddSafetyPrerequisiteCommandHandler(repository);
+        await addHandler.Handle(new AddSafetyPrerequisiteCommand(workOrderId, "Wear safety goggles", true, 1));
+
+        var workOrder = repository.GetSavedWorkOrder(workOrderId)!;
+        var prerequisiteId = workOrder.SafetyPrerequisites.First().Id;
+
+        var completeHandler = new CompleteSafetyPrerequisiteCommandHandler(repository);
+        await completeHandler.Handle(new CompleteSafetyPrerequisiteCommand(
+            workOrderId,
+            prerequisiteId,
+            raiserName,
+            null));
+
+        var submitHandler = new SubmitWorkOrderForApprovalCommandHandler(repository);
+        await submitHandler.Handle(new SubmitWorkOrderForApprovalCommand(workOrderId, raiserName));
+        return workOrderId;
+    }
+
+    [Fact]
+    public async Task HandleAsync_EngineerDecidesATechniciansOrder()
+    {
+        var repository = new FakeWorkOrderRepository();
+        var users = new FakeUserRepository();
+        var technician = Guid.NewGuid();
+        users.Seed(new User(technician, "tech", "hash", Roles.Technician));
+
+        var workOrderId = await SubmittedOrderAsync(repository, technician, "tech");
+        var handler = new ReviewWorkOrderCommandHandler(repository, users);
+
+        await handler.Handle(new ReviewWorkOrderCommand(
+            workOrderId,
+            WorkOrderReviewDecision.Approve,
+            Guid.NewGuid().ToString(),
+            null,
+            ReviewerRole: Roles.Engineer));
+
+        Assert.Equal(WorkOrderStatus.Approved, repository.GetSavedWorkOrder(workOrderId)!.Status);
+    }
+
+    [Fact]
+    public async Task HandleAsync_SupervisorDecidesAnEngineersOrder()
+    {
+        var repository = new FakeWorkOrderRepository();
+        var users = new FakeUserRepository();
+        var engineer = Guid.NewGuid();
+        users.Seed(new User(engineer, "eng", "hash", Roles.Engineer));
+
+        var workOrderId = await SubmittedOrderAsync(repository, engineer, "eng");
+        var handler = new ReviewWorkOrderCommandHandler(repository, users);
+
+        await handler.Handle(new ReviewWorkOrderCommand(
+            workOrderId,
+            WorkOrderReviewDecision.Approve,
+            Guid.NewGuid().ToString(),
+            null,
+            ReviewerRole: Roles.Supervisor));
+
+        Assert.Equal(WorkOrderStatus.Approved, repository.GetSavedWorkOrder(workOrderId)!.Status);
+    }
+
+    [Fact]
+    public async Task HandleAsync_SupervisorIsRefusedATechniciansOrder()
+    {
+        var repository = new FakeWorkOrderRepository();
+        var users = new FakeUserRepository();
+        var technician = Guid.NewGuid();
+        users.Seed(new User(technician, "tech", "hash", Roles.Technician));
+
+        var workOrderId = await SubmittedOrderAsync(repository, technician, "tech");
+        var handler = new ReviewWorkOrderCommandHandler(repository, users);
+
+        await Assert.ThrowsAsync<WorkOrderApprovalNotYoursException>(() => handler.Handle(
+            new ReviewWorkOrderCommand(
+                workOrderId,
+                WorkOrderReviewDecision.Approve,
+                Guid.NewGuid().ToString(),
+                null,
+                ReviewerRole: Roles.Supervisor)));
+
+        Assert.Equal(WorkOrderStatus.PendingApproval, repository.GetSavedWorkOrder(workOrderId)!.Status);
+    }
+
+    [Fact]
+    public async Task HandleAsync_EngineerIsRefusedHisOwnOrder()
+    {
+        var repository = new FakeWorkOrderRepository();
+        var users = new FakeUserRepository();
+        var engineer = Guid.NewGuid();
+        users.Seed(new User(engineer, "eng", "hash", Roles.Engineer));
+
+        var workOrderId = await SubmittedOrderAsync(repository, engineer, "eng");
+        var handler = new ReviewWorkOrderCommandHandler(repository, users);
+
+        await Assert.ThrowsAsync<WorkOrderApprovalNotYoursException>(() => handler.Handle(
+            new ReviewWorkOrderCommand(
+                workOrderId,
+                WorkOrderReviewDecision.Approve,
+                engineer.ToString(),
+                null,
+                ReviewerRole: Roles.Engineer)));
+
+        Assert.Equal(WorkOrderStatus.PendingApproval, repository.GetSavedWorkOrder(workOrderId)!.Status);
     }
 }
