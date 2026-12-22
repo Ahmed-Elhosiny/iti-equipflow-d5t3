@@ -17,7 +17,7 @@ public class SearchWorkOrdersQueryHandlerTests
     private static (FakeWorkOrderRepository Repository, SearchWorkOrdersQueryHandler Handler) CreateHandler()
     {
         var repository = new FakeWorkOrderRepository();
-        return (repository, new SearchWorkOrdersQueryHandler(repository));
+        return (repository, new SearchWorkOrdersQueryHandler(repository, new FakeUserRepository()));
     }
 
     [Fact]
