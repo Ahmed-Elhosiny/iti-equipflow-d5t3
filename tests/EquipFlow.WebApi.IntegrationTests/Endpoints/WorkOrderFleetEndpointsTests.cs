@@ -46,7 +46,7 @@ public sealed class WorkOrderFleetEndpointsTests : IClassFixture<EquipFlowWebApp
 
     [Theory]
     [InlineData("Technician")]
-    [InlineData("Engineer")]
+    [InlineData("Manager")]
     public async Task Fleet_Returns403_ForRolesWithoutFleetVisibility(string role)
     {
         using var request = CreateRequest(HttpMethod.Get, "/api/workorders/fleet", role, TechnicianId);
@@ -66,7 +66,8 @@ public sealed class WorkOrderFleetEndpointsTests : IClassFixture<EquipFlowWebApp
 
     [Theory]
     [InlineData("Supervisor")]
-    public async Task Fleet_ReturnsOrdersFromEveryUser_ForTheSupervisor(string role)
+    [InlineData("Engineer")]
+    public async Task Fleet_ReturnsOrdersFromEveryUser_ForTheFleetRoles(string role)
     {
         var equipment = UniqueEquipment();
         await SeedAsync(NewWorkOrder(TechnicianId, equipment, "Raised by a technician"));
