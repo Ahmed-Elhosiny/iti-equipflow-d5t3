@@ -52,14 +52,15 @@ public sealed class HybridSearchAdapter : ISearchPort
 
         // Same absent-machine refusal as the query handler: an agent asking the manuals about a
         // machine the corpus has no document for gets no evidence, not another machine's page.
-        var absentEquipment = await _scopeGate.FindAbsentEquipmentAsync(
+        var scopeRefusal = await _scopeGate.FindAbsentEquipmentAsync(
             query.QueryText,
             cancellationToken);
-        if (absentEquipment is not null)
+        if (scopeRefusal is not null)
         {
             _logger.LogWarning(
-                "Manual search refused: the corpus has no document for equipment {EquipmentId}.",
-                absentEquipment);
+                "Manual search refused: no document for equipment {EquipmentId} ({Kind}).",
+                scopeRefusal.Tag,
+                scopeRefusal.Kind);
             return Array.Empty<SearchResult>();
         }
 
