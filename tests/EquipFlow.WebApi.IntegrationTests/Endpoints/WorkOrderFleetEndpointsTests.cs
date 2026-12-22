@@ -70,8 +70,8 @@ public sealed class WorkOrderFleetEndpointsTests : IClassFixture<EquipFlowWebApp
     public async Task Fleet_ReturnsOrdersFromEveryUser_ForTheFleetRoles(string role)
     {
         var equipment = UniqueEquipment();
-        await SeedAsync(NewWorkOrder(TechnicianId, equipment, "Raised by a technician"));
-        await SeedAsync(NewWorkOrder(OtherTechnicianId, equipment, "Raised by another technician"));
+        await SeedAsync(NewSubmittedWorkOrder(TechnicianId, equipment, "Raised by a technician"));
+        await SeedAsync(NewSubmittedWorkOrder(OtherTechnicianId, equipment, "Raised by another technician"));
 
         using var request = CreateRequest(
             HttpMethod.Get,
@@ -114,8 +114,8 @@ public sealed class WorkOrderFleetEndpointsTests : IClassFixture<EquipFlowWebApp
     public async Task Fleet_FiltersByCreatedBy()
     {
         var equipment = UniqueEquipment();
-        await SeedAsync(NewWorkOrder(TechnicianId, equipment, "Mine"));
-        await SeedAsync(NewWorkOrder(OtherTechnicianId, equipment, "Theirs"));
+        await SeedAsync(NewSubmittedWorkOrder(TechnicianId, equipment, "Mine"));
+        await SeedAsync(NewSubmittedWorkOrder(OtherTechnicianId, equipment, "Theirs"));
 
         using var request = CreateRequest(
             HttpMethod.Get,
@@ -133,8 +133,8 @@ public sealed class WorkOrderFleetEndpointsTests : IClassFixture<EquipFlowWebApp
     public async Task Fleet_ResolvesCreatedByMe_ToTheCaller()
     {
         var equipment = UniqueEquipment();
-        await SeedAsync(NewWorkOrder(SupervisorId, equipment, "Raised by the caller"));
-        await SeedAsync(NewWorkOrder(TechnicianId, equipment, "Raised by someone else"));
+        await SeedAsync(NewSubmittedWorkOrder(SupervisorId, equipment, "Raised by the caller"));
+        await SeedAsync(NewSubmittedWorkOrder(TechnicianId, equipment, "Raised by someone else"));
 
         using var request = CreateRequest(
             HttpMethod.Get,
@@ -152,7 +152,7 @@ public sealed class WorkOrderFleetEndpointsTests : IClassFixture<EquipFlowWebApp
     public async Task Fleet_FiltersByEquipmentFragmentIgnoringCase()
     {
         var equipment = UniqueEquipment();
-        await SeedAsync(NewWorkOrder(TechnicianId, equipment, "On the pump"));
+        await SeedAsync(NewSubmittedWorkOrder(TechnicianId, equipment, "On the pump"));
         await SeedAsync(NewWorkOrder(TechnicianId, UniqueEquipment(), "On something else"));
 
         using var request = CreateRequest(
@@ -172,10 +172,10 @@ public sealed class WorkOrderFleetEndpointsTests : IClassFixture<EquipFlowWebApp
     {
         var equipment = UniqueEquipment();
         await SeedAsync(
-            NewWorkOrder(TechnicianId, equipment, "January order"),
+            NewSubmittedWorkOrder(TechnicianId, equipment, "January order"),
             new DateTimeOffset(2026, 1, 10, 12, 0, 0, TimeSpan.Zero));
         await SeedAsync(
-            NewWorkOrder(TechnicianId, equipment, "February order"),
+            NewSubmittedWorkOrder(TechnicianId, equipment, "February order"),
             new DateTimeOffset(2026, 2, 10, 12, 0, 0, TimeSpan.Zero));
 
         using var request = CreateRequest(
@@ -226,9 +226,9 @@ public sealed class WorkOrderFleetEndpointsTests : IClassFixture<EquipFlowWebApp
     public async Task Fleet_PagesTheResults_NewestFirst()
     {
         var equipment = UniqueEquipment();
-        await SeedAsync(NewWorkOrder(TechnicianId, equipment, "Oldest"), new DateTimeOffset(2026, 3, 1, 8, 0, 0, TimeSpan.Zero));
-        await SeedAsync(NewWorkOrder(TechnicianId, equipment, "Middle"), new DateTimeOffset(2026, 3, 2, 8, 0, 0, TimeSpan.Zero));
-        await SeedAsync(NewWorkOrder(TechnicianId, equipment, "Newest"), new DateTimeOffset(2026, 3, 3, 8, 0, 0, TimeSpan.Zero));
+        await SeedAsync(NewSubmittedWorkOrder(TechnicianId, equipment, "Oldest"), new DateTimeOffset(2026, 3, 1, 8, 0, 0, TimeSpan.Zero));
+        await SeedAsync(NewSubmittedWorkOrder(TechnicianId, equipment, "Middle"), new DateTimeOffset(2026, 3, 2, 8, 0, 0, TimeSpan.Zero));
+        await SeedAsync(NewSubmittedWorkOrder(TechnicianId, equipment, "Newest"), new DateTimeOffset(2026, 3, 3, 8, 0, 0, TimeSpan.Zero));
 
         using var firstRequest = CreateRequest(
             HttpMethod.Get,
@@ -418,8 +418,55 @@ public sealed class WorkOrderFleetEndpointsTests : IClassFixture<EquipFlowWebApp
 
     private static string UniqueEquipment() => $"Pump-{Guid.NewGuid():N}";
 
+    [Theory]
+    [InlineData("Supervisor")]
+    [InlineData("Engineer")]
+    public async Task Fleet_HidesAnotherPersonsDraft_WhateverTheRole(string role)
+    {
+        var equipment = UniqueEquipment();
+        var draftTitle = "unfinished " + equipment;
+        var visibleTitle = "submitted " + equipment;
+        await SeedAsync(NewWorkOrder(OtherTechnicianId, equipment, draftTitle));
+        await SeedAsync(NewSubmittedWorkOrder(TechnicianId, equipment, visibleTitle));
+
+        using var request = CreateRequest(HttpMethod.Get, "/api/workorders/fleet", role, TechnicianId);
+        using var response = await client.SendAsync(request);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var body = await ReadPageAsync(response);
+        body.Items.Should().Contain(item => item.Title == visibleTitle);
+        body.Items.Should().NotContain(item => item.Title == draftTitle);
+    }
+
+    [Fact]
+    public async Task Fleet_ShowsTheCallersOwnDraft()
+    {
+        var equipment = UniqueEquipment();
+        var title = "my own draft " + equipment;
+        await SeedAsync(NewWorkOrder(TechnicianId, equipment, title));
+
+        using var request = CreateRequest(HttpMethod.Get, "/api/workorders/fleet", "Engineer", TechnicianId);
+        using var response = await client.SendAsync(request);
+
+        var body = await ReadPageAsync(response);
+        body.Items.Should().Contain(item => item.Title == title);
+    }
+
     private static WorkOrder NewWorkOrder(Guid createdBy, string equipment, string title) =>
         new(title, "Symptom reported by the operator", equipment, createdBy.ToString());
+
+    /// <summary>
+    /// A submitted order: what a fleet view is for. A draft stays with its author, so the tests that
+    /// need one user's order to be visible to another submit it first.
+    /// </summary>
+    private static WorkOrder NewSubmittedWorkOrder(Guid createdBy, string equipment, string title)
+    {
+        var workOrder = NewWorkOrder(createdBy, equipment, title);
+        var prerequisite = workOrder.AddSafetyPrerequisite("Lock out and tag out", isMandatory: true, sortOrder: 1);
+        workOrder.CompleteSafetyPrerequisite(prerequisite.Id, createdBy.ToString());
+        workOrder.SubmitForApproval(createdBy.ToString());
+        return workOrder;
+    }
 
     private static WorkOrder CreateSubmittedWorkOrder(Guid createdBy, string equipment)
     {
