@@ -62,6 +62,7 @@ public sealed class SearchWorkOrdersQueryHandler(IWorkOrderRepository repository
             request.CreatedFrom,
             request.CreatedToExclusive,
             ResolveUserFilter(request.DecidedBy, request.RequestingUserId, "decidedBy"),
+            request.RequestingUserId,
             request.Page,
             request.PageSize);
 
