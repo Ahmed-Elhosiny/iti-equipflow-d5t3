@@ -27,6 +27,22 @@ public class UserRepository(EquipFlowDbContext context) : IUserRepository
         await context.SaveChangesAsync(ct);
     }
 
+    public async Task<IReadOnlyDictionary<Guid, string>> GetUsernamesAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return new Dictionary<Guid, string>();
+        }
+
+        return await context.Users
+            .AsNoTracking()
+            .Where(account => ids.Contains(account.Id))
+            .Select(account => new { account.Id, account.Username })
+            .ToDictionaryAsync(row => row.Id, row => row.Username, ct);
+    }
+
     public async Task RemoveAsync(User user, CancellationToken ct)
     {
         context.Users.Remove(user);
