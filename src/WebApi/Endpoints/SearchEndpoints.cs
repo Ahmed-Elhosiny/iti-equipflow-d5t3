@@ -25,7 +25,7 @@ public static class SearchEndpoints
             .RequireAuthorization(policy => policy.RequireRole(
                 "Technician",
                 "Engineer",
-                "Manager"));
+                "Supervisor"));
 
         return endpoints;
     }

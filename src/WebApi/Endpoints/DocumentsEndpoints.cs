@@ -24,7 +24,7 @@ public static class DocumentsEndpoints
             .WithTags("Documents")
             .WithSummary("Ingest a new document")
             .DisableAntiforgery()
-            .RequireAuthorization("ManagerOnly");
+            .RequireAuthorization(policy => policy.RequireRole("Supervisor"));
 
         endpoints.MapGet("/api/documents", GetDocuments)
             .WithName("GetDocuments")
@@ -58,9 +58,9 @@ public static class DocumentsEndpoints
 
         endpoints.MapDelete("/api/documents/{id:guid}", DeleteDocument)
             .WithName("DeleteDocument")
-            .WithSummary("Delete a document and its chunks (Manager only)")
+            .WithSummary("Delete a document and its chunks (Supervisor only)")
             .WithTags("Documents")
-            .RequireAuthorization("ManagerOnly")
+            .RequireAuthorization(policy => policy.RequireRole("Supervisor"))
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status401Unauthorized)
