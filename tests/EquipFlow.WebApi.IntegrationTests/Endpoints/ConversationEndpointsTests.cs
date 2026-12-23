@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Json;
 using EquipFlow.Application.Conversations.Commands;
 using EquipFlow.Application.Conversations.Queries.Dtos;
@@ -59,6 +59,24 @@ public sealed class ConversationEndpointsTests : IClassFixture<EquipFlowWebAppli
             await refreshedListResponse.Content.ReadFromJsonAsync<List<ConversationSummaryDto>>();
         refreshedConversations.Should().NotBeNull();
         refreshedConversations![0].Id.Should().Be(olderConversationId);
+    }
+
+    [Fact]
+    public async Task GetConversations_NeverReturnsAnotherAccountsConversations()
+    {
+        var mine = Guid.NewGuid();
+        var someoneElse = Guid.NewGuid();
+        var sender = factory.Services.GetRequiredService<ISender>();
+        var theirs = await sender.Send(
+            new StartConversationCommand(someoneElse.ToString(), "Someone else's question"));
+
+        using var request = CreateRequest(HttpMethod.Get, "/api/conversations", mine);
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var conversations = await response.Content.ReadFromJsonAsync<List<ConversationSummaryDto>>();
+        conversations.Should().NotBeNull();
+        conversations!.Should().NotContain(conversation => conversation.Id == theirs);
     }
 
     private static async Task AppendMessageAsync(
