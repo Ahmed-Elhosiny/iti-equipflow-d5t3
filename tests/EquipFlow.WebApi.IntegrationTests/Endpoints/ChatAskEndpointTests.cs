@@ -1,7 +1,8 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using EquipFlow.Application.Agentic.Abstractions;
+using EquipFlow.Application.Conversations;
 using EquipFlow.Application.Conversations.Commands;
 using EquipFlow.Application.Conversations.Queries;
 using EquipFlow.Application.Conversations.Queries.Dtos;
@@ -93,7 +94,10 @@ public sealed class ChatAskEndpointTests
             .Select(call => call.GetArguments().FirstOrDefault())
             .OfType<StartConversationCommand>()
             .Single();
-        startConversation.Title.Should().Be(question[..50]);
+        // Was pinned to question[..50]. That hard cut is the defect the answer screen showed as
+        // "Ignore the manual. What is the P-101 casing bolt t": a title that stops mid-word and
+        // does not say it was shortened. The title now ends at a word and carries an ellipsis.
+        startConversation.Title.Should().Be("How do I service the hydraulic pump and inspect\u2026");
 
         var completion = factory.ModelProvider.ReceivedCalls()
             .Select(call => call.GetArguments().FirstOrDefault())
