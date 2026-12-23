@@ -1,4 +1,4 @@
-using EquipFlow.Application.Ports;
+﻿using EquipFlow.Application.Ports;
 using EquipFlow.Application.WorkOrders.Ports;
 using EquipFlow.Application.Common;
 using EquipFlow.Domain.Entities;
@@ -44,10 +44,18 @@ public sealed class GetWorkOrderByIdQueryHandler(IWorkOrderRepository repository
         return WorkOrderDto.FromDomain(
             workOrder,
             CreatorNames.NameOf(names, workOrder.CreatedBy),
-            CreatorNames.RoleOf(names, workOrder.CreatedBy));
+            CreatorNames.RoleOf(names, workOrder.CreatedBy),
+            id => CreatorNames.NameOf(names, id));
     }
 }
 
+/// <summary>
+/// One safety step on a work order.
+/// </summary>
+/// <param name="CompletedByUsername">
+/// The username of the account that completed the step, or null when the id no longer resolves.
+/// Same rule as the decision history: a name the API can resolve, never a made-up one.
+/// </param>
 public sealed record SafetyPrerequisiteDto(
     Guid Id,
     string Description,
@@ -56,14 +64,24 @@ public sealed record SafetyPrerequisiteDto(
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset? CompletedAtUtc,
     string? CompletedBy,
-    string? CompletionNote);
+    string? CompletionNote,
+    string? CompletedByUsername = null);
 
+/// <summary>
+/// One entry in a work order's decision history.
+/// </summary>
+/// <param name="ActorUsername">
+/// The username of the account that acted, or null when the id no longer resolves to an account.
+/// Null is the honest answer for a deleted login: the screen must not invent a person, and it must
+/// not print a generic phrase either, because "Plant team member" reads as a real person's name.
+/// </param>
 public sealed record ApprovalActionDto(
     Guid Id,
     ApprovalActionType ActionType,
     string ActorUserId,
+    string? ActorUsername,
     string? Comment,
-    DateTimeOffset OccurredAtUtc); // Note: If this fails to compile, change to CreatedAtUtc or Timestamp based on your ApprovalAction.cs domain entity
+    DateTimeOffset OccurredAtUtc);
 
 public sealed record WorkOrderDto(
     Guid Id,
@@ -100,7 +118,8 @@ public sealed record WorkOrderDto(
     public static WorkOrderDto FromDomain(
         WorkOrder workOrder,
         string? createdByUsername = null,
-        string? createdByRole = null) => new(
+        string? createdByRole = null,
+        Func<string, string?>? actorName = null) => new(
         workOrder.Id,
         workOrder.Title,
         workOrder.Symptom,
@@ -125,11 +144,13 @@ public sealed record WorkOrderDto(
             sp.CreatedAtUtc,
             sp.CompletedAtUtc,
             sp.CompletedBy,
-            sp.CompletionNote)).ToList(),
+            sp.CompletionNote,
+            sp.CompletedBy is null ? null : actorName?.Invoke(sp.CompletedBy))).ToList(),
         workOrder.ApprovalActions.Select(aa => new ApprovalActionDto(
             aa.Id,
             aa.ActionType,
             aa.ActorUserId,
+            actorName?.Invoke(aa.ActorUserId),
             aa.Comment,
             aa.OccurredAtUtc)).ToList());
 }
