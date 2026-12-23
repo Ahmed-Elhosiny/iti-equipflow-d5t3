@@ -252,7 +252,8 @@ public static class ChatEndpoints
                 actualUsage,
                 modelUsed,
                 reservationId.ToString(),
-                cancellationToken);
+                agentRunId: null,
+                cancellationToken: cancellationToken);
             if (!reconciled)
             {
                 return Results.Problem(

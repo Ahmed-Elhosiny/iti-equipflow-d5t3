@@ -865,6 +865,7 @@ public sealed class ChatAskWebApplicationFactory : WebApplicationFactory<Program
                 Arg.Any<EquipFlow.Domain.Budget.ValueObjects.TokenUsage>(),
                 Arg.Any<string>(),
                 Arg.Any<string?>(),
+                Arg.Any<string?>(),
                 Arg.Any<CancellationToken>())
             .Returns(true);
     }

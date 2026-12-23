@@ -295,6 +295,9 @@ public sealed class SequentialSupervisorOrchestrator(
                 actualUsage,
                 modelUsed,
                 reservation.ReservationId!.Value.ToString(), // Use ReservationId as the unique RunId for spend tracking
+                // The agent run this spend belongs to. The reservation id above is unique per step,
+                // so it can never join back to the run log; this is the id the log is written under.
+                correlationId,
                 workflowToken);
         }
         else

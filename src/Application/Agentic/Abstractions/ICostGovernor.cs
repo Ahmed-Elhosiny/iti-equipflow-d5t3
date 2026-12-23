@@ -14,6 +14,7 @@ public interface ICostGovernor
         Guid reservationId,
         decimal actualUsageCost,
         string? runId = null,
+        string? agentRunId = null,
         CancellationToken cancellationToken = default);
 
     Task<bool> ReconcileAsync(
@@ -22,6 +23,7 @@ public interface ICostGovernor
         EquipFlow.Domain.Budget.ValueObjects.TokenUsage actualUsage,
         string modelUsed,
         string? runId = null,
+        string? agentRunId = null,
         CancellationToken cancellationToken = default);
 
     Task ReleaseAsync(

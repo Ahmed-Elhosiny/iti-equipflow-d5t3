@@ -28,7 +28,8 @@ public sealed class GetMySpendQueryHandler(IRunSpendRepository runSpendRepositor
             AgentName: spend.ModelUsed,
             EstimatedCost: spend.ReservedAmount.Amount,
             ActualCost: spend.ActualAmount.Amount,
-            Status: spend.ActualAmount.Amount > 0 ? "Charged" : "No charge"
+            Status: spend.ActualAmount.Amount > 0 ? "Charged" : "No charge",
+            AgentRunId: spend.AgentRunId
         )).OrderByDescending(dto => dto.Timestamp).ToList();
     }
 }

@@ -119,6 +119,7 @@ public sealed class CostGovernorService(
         EquipFlow.Domain.Budget.ValueObjects.TokenUsage actualUsage,
         string modelUsed,
         string? runId = null, 
+        string? agentRunId = null,
         CancellationToken cancellationToken = default)
     {
         if (!Guid.TryParse(reservationId, out var parsedReservationId)) return false;
@@ -174,7 +175,8 @@ public sealed class CostGovernorService(
                     lockedBudget.UserId, 
                     reservation.EstimatedCost, 
                     actualCost, 
-                    modelUsed);
+                    modelUsed,
+                    Guid.TryParse(agentRunId, out var parsedAgentRunId) ? parsedAgentRunId : null);
                 await runSpendRepository.AddAsync(spend, cancellationToken);
             }
 
@@ -191,7 +193,7 @@ public sealed class CostGovernorService(
         }
     }
 
-    public async Task<bool> CommitAsync(string userId, Guid reservationId, decimal actualUsageCost, string? runId = null, CancellationToken cancellationToken = default)
+    public async Task<bool> CommitAsync(string userId, Guid reservationId, decimal actualUsageCost, string? runId = null, string? agentRunId = null, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -210,7 +212,8 @@ public sealed class CostGovernorService(
                     budget.UserId, 
                     reservedAmount, 
                     Money.FromDecimal(actualUsageCost), 
-                    "unknown");
+                    "unknown",
+                    Guid.TryParse(agentRunId, out var parsedAgentRunId) ? parsedAgentRunId : null);
                 await runSpendRepository.AddAsync(spend, cancellationToken);
             }
 

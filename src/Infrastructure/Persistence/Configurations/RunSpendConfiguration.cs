@@ -15,6 +15,8 @@ public class RunSpendConfiguration : IEntityTypeConfiguration<RunSpend>
         builder.Property(x => x.Id).ValueGeneratedNever();
         
         builder.HasIndex(x => x.RunId).IsUnique();
+        // Not unique: several spend rows (one per step) belong to the same agent run.
+        builder.HasIndex(x => x.AgentRunId);
         builder.HasIndex(x => x.UserId);
 
         builder.Property(x => x.ReservedAmount)
