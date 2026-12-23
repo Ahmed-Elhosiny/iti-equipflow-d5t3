@@ -1,4 +1,4 @@
-using EquipFlow.Application.Common;
+﻿using EquipFlow.Application.Common;
 using EquipFlow.Application.Ports;
 using EquipFlow.Application.WorkOrders.Ports;
 using EquipFlow.Domain.Enums;
@@ -72,7 +72,7 @@ public sealed class SearchWorkOrdersQueryHandler(IWorkOrderRepository repository
 
         return new PagedResult<WorkOrderDto>(
             items.Select(workOrder =>
-                WorkOrderDto.FromDomain(workOrder, CreatorNames.NameOf(names, workOrder.CreatedBy), CreatorNames.RoleOf(names, workOrder.CreatedBy))).ToList(),
+                WorkOrderDto.FromDomain(workOrder, CreatorNames.NameOf(names, workOrder.CreatedBy), CreatorNames.RoleOf(names, workOrder.CreatedBy), id => CreatorNames.NameOf(names, id))).ToList(),
             request.Page,
             request.PageSize,
             totalCount);

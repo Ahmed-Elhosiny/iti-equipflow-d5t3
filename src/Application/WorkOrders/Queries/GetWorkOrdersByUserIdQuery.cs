@@ -1,4 +1,4 @@
-using EquipFlow.Application.Ports;
+﻿using EquipFlow.Application.Ports;
 using EquipFlow.Application.WorkOrders.Ports;
 using EquipFlow.Domain.Enums;
 using MediatR;
@@ -24,6 +24,6 @@ public sealed class GetWorkOrdersByUserIdQueryHandler(IWorkOrderRepository repos
         var names = await CreatorNames.ResolveAsync(users, workOrders, cancellationToken);
 
         return workOrders.Select(workOrder =>
-            WorkOrderDto.FromDomain(workOrder, CreatorNames.NameOf(names, workOrder.CreatedBy), CreatorNames.RoleOf(names, workOrder.CreatedBy)));
+            WorkOrderDto.FromDomain(workOrder, CreatorNames.NameOf(names, workOrder.CreatedBy), CreatorNames.RoleOf(names, workOrder.CreatedBy), id => CreatorNames.NameOf(names, id)));
     }
 }

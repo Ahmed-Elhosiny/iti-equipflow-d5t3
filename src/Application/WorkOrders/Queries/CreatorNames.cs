@@ -1,4 +1,4 @@
-using EquipFlow.Application.Ports;
+﻿using EquipFlow.Application.Ports;
 using EquipFlow.Domain.Entities;
 
 namespace EquipFlow.Application.WorkOrders.Queries;
@@ -25,8 +25,16 @@ internal static class CreatorNames
         IEnumerable<WorkOrder> workOrders,
         CancellationToken cancellationToken)
     {
+        // The raisers and the people who decided, in one lookup: a decision history prints a name
+        // next to every entry, and the actor is stored as a bare user id just like the raiser.
         var ids = workOrders
-            .Select(workOrder => workOrder.CreatedBy)
+            .SelectMany(workOrder => workOrder.ApprovalActions
+                .Select(action => action.ActorUserId)
+                .Concat(workOrder.SafetyPrerequisites
+                    .Select(step => step.CompletedBy)
+                    .Where(id => !string.IsNullOrWhiteSpace(id))
+                    .Select(id => id!))
+                .Append(workOrder.CreatedBy))
             .Select(id => Guid.TryParse(id, out var parsed) ? parsed : (Guid?)null)
             .Where(id => id.HasValue)
             .Select(id => id!.Value)
