@@ -183,6 +183,79 @@ public sealed class WorkOrderEndpointsTests : IClassFixture<EquipFlowWebApplicat
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
+    [Fact]
+    public async Task Reject_AsTheRoutedRole_GetsPastTheRoleGate()
+    {
+        // Raised by a Technician, so the order waits on the Engineer. The reject must not be refused
+        // as "the other approving role": that refusal was the bug, and it was invisible because the
+        // old test posted against an id that does not exist and got its 404 first.
+        var technician = await SeedAccountAsync("Technician");
+        var engineer = await SeedAccountAsync("Engineer");
+        var workOrder = await AddPendingWorkOrderAsync(technician, "Reject me");
+
+        using var request = CreateRequest(
+            HttpMethod.Post,
+            $"/api/workorders/{workOrder.Id}/reject",
+            "Engineer",
+            engineer);
+        request.Headers.Add("X-Correlation-Id", Guid.NewGuid().ToString());
+        request.Content = JsonContent.Create(new { comment = "Wrong parts" });
+
+        using var response = await client.SendAsync(request);
+
+        // This test host cannot run the state transition itself (the repository uses ExecuteUpdate,
+        // which the in-memory provider does not support), so the answer here is 409 from the write.
+        // What matters is that it is not 403: the caller is the one the order is waiting on, and the
+        // handler was reached. The transition itself is asserted in the handler tests.
+        response.StatusCode.Should().NotBe(HttpStatusCode.Forbidden);
+        response.StatusCode.Should().NotBe(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task Reject_WhenTheCallerIsTheOtherApprovingRole_Returns403()
+    {
+        // Same order, different side of the matrix: the Supervisor is not the one it waits on.
+        var technician = await SeedAccountAsync("Technician");
+        var supervisor = await SeedAccountAsync("Supervisor");
+        var workOrder = await AddPendingWorkOrderAsync(technician, "Not yours to reject");
+
+        using var request = CreateRequest(
+            HttpMethod.Post,
+            $"/api/workorders/{workOrder.Id}/reject",
+            "Supervisor",
+            supervisor);
+        request.Headers.Add("X-Correlation-Id", Guid.NewGuid().ToString());
+        request.Content = JsonContent.Create(new { comment = "Wrong parts" });
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    private async Task<Guid> SeedAccountAsync(string role)
+    {
+        var id = Guid.NewGuid();
+        using var scope = factory.Services.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<EquipFlowDbContext>();
+        dbContext.Users.Add(new User(id, "crew-" + id.ToString("N")[..8], "hash", role));
+        await dbContext.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task<WorkOrder> AddPendingWorkOrderAsync(Guid createdBy, string title)
+    {
+        var workOrder = new WorkOrder(title, "Symptom", "Equipment", createdBy.ToString());
+        // Submission needs a safety step, and a mandatory one must be done first.
+        var prerequisite = workOrder.AddSafetyPrerequisite("Lock out the machine");
+        workOrder.CompleteSafetyPrerequisite(prerequisite.Id, createdBy.ToString());
+        workOrder.SubmitForApproval(createdBy.ToString());
+        using var scope = factory.Services.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<EquipFlowDbContext>();
+        dbContext.WorkOrders.Add(workOrder);
+        await dbContext.SaveChangesAsync();
+        return workOrder;
+    }
+
     private async Task<WorkOrder> AddWorkOrderAsync(string createdBy, string title)
     {
         var workOrder = new WorkOrder(title, "Symptom", "Equipment", createdBy);
@@ -196,10 +269,15 @@ public sealed class WorkOrderEndpointsTests : IClassFixture<EquipFlowWebApplicat
     private static HttpRequestMessage CreateRequest(
         HttpMethod method,
         string url,
-        string role)
+        string role,
+        Guid? userId = null)
     {
         var request = new HttpRequestMessage(method, url);
         request.Headers.Add(TestAuthHandler.RoleHeader, role);
+        if (userId is not null)
+        {
+            request.Headers.Add(TestAuthHandler.UserIdHeader, userId.Value.ToString());
+        }
         return request;
     }
 }

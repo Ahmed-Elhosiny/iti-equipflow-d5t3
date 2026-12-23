@@ -451,7 +451,8 @@ public static class WorkOrderEndpoints
                 WorkOrderReviewDecision.Reject,
                 GetUserId(httpContext) ?? string.Empty,
                 request?.Comment,
-                GetCorrelationId(httpContext)),
+                GetCorrelationId(httpContext),
+                ReviewerRole: GetUserRole(httpContext)),
             cancellationToken);
 
         private static Task<IResult> EditAndApprove(
