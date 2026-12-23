@@ -1,7 +1,8 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using EquipFlow.Application.Agentic.Abstractions;
+using EquipFlow.Application.Conversations.Commands;
 using EquipFlow.Application.Search.Queries;
 using EquipFlow.Domain.Search;
 using EquipFlow.WebApi.IntegrationTests.Documents;
@@ -49,6 +50,52 @@ public sealed class SearchEndpointTests : IClassFixture<SearchWebApplicationFact
         result.Citation.DocumentTitle.Should().Be("Pump Maintenance Manual");
         result.Citation.Page.Should().Be(12);
         result.Citation.Section.Should().Be("Hydraulics");
+    }
+
+    [Fact]
+    public async Task Search_WhenHistoryIsAskedFor_RecordsTheQuestionAndTheQuotedPassage()
+    {
+        using var factory = new SearchWebApplicationFactory();
+        using var client = factory.CreateClient();
+        using var request = CreateRequest("hydraulic pump", "Engineer", recordHistory: true);
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var commands = factory.Sender.ReceivedCalls()
+            .Select(call => call.GetArguments().FirstOrDefault())
+            .ToArray();
+
+        var started = commands.OfType<StartConversationCommand>().Single();
+        started.Title.Should().Be("hydraulic pump");
+
+        var appended = commands.OfType<AppendConversationMessageCommand>().ToArray();
+        appended.Should().HaveCount(2);
+        appended[0].Role.Should().Be("user");
+        appended[0].Content.Should().Be("hydraulic pump");
+        appended[1].Role.Should().Be("assistant");
+        appended[1].Content.Should().Be("Hydraulic pump maintenance procedure.");
+        appended[1].Metadata.Should().Contain("Pump Maintenance Manual");
+    }
+
+    [Fact]
+    public async Task Search_WithoutHistoryAskedFor_RecordsNothing()
+    {
+        // The diagnose screen and the evaluation harness read passages through this same route.
+        using var factory = new SearchWebApplicationFactory();
+        using var client = factory.CreateClient();
+        using var request = CreateRequest("hydraulic pump", "Engineer");
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        _ = factory.Sender.DidNotReceive().Send(
+            Arg.Any<StartConversationCommand>(),
+            Arg.Any<CancellationToken>());
+        _ = factory.Sender.DidNotReceive().Send(
+            Arg.Any<AppendConversationMessageCommand>(),
+            Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -170,11 +217,11 @@ public sealed class SearchEndpointTests : IClassFixture<SearchWebApplicationFact
         body.Results.Should().ContainSingle().Which.Content.Should().Be("Hydraulic pump maintenance procedure.");
     }
 
-    private static HttpRequestMessage CreateRequest(string queryText, string role)
+    private static HttpRequestMessage CreateRequest(string queryText, string role, bool recordHistory = false)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, "/api/search")
         {
-            Content = JsonContent.Create(new { queryText, topK = 3 })
+            Content = JsonContent.Create(new { queryText, topK = 3, recordHistory })
         };
         request.Headers.Authorization = new AuthenticationHeaderValue(
             JwtBearerDefaults.AuthenticationScheme,
@@ -211,6 +258,7 @@ public sealed class SearchWebApplicationFactory : WebApplicationFactory<Program>
     private const string Audience = "equipflow-api";
 
     private readonly ILLMProvider modelProvider = Substitute.For<ILLMProvider>();
+    private readonly ISender sender = Substitute.For<ISender>();
     private readonly ICostGovernor costGovernor = Substitute.For<ICostGovernor>();
 
     /// <summary>
@@ -224,6 +272,9 @@ public sealed class SearchWebApplicationFactory : WebApplicationFactory<Program>
     public bool BlockSummaryReservation { get; set; }
 
     public ILLMProvider ModelProvider => modelProvider;
+
+    /// <summary>The mediator the search endpoint sends its commands through.</summary>
+    public ISender Sender => sender;
 
     public ICostGovernor CostGovernor => costGovernor;
 
@@ -280,7 +331,6 @@ public sealed class SearchWebApplicationFactory : WebApplicationFactory<Program>
 
             services.RemoveAll<ISender>();
 
-            var sender = Substitute.For<ISender>();
             sender.Send(
                     Arg.Is<SearchDocumentsQuery>(query => query.QueryText == "hydraulic pump"),
                     Arg.Any<CancellationToken>())

@@ -42,9 +42,14 @@ public static class ConversationEndpoints
 
     private static async Task<IResult> GetMyConversations(
         ClaimsPrincipal user,
+        HttpContext httpContext,
         ISender sender,
         CancellationToken cancellationToken)
     {
+        // A list of one person's questions must never be handed back from a browser cache after
+        // somebody else signs in on the same machine.
+        httpContext.Response.Headers.CacheControl = "no-store";
+
         var userId = user.GetUserId();
         if (!userId.HasValue)
         {
@@ -61,9 +66,12 @@ public static class ConversationEndpoints
     private static async Task<IResult> GetConversationById(
         Guid id,
         ClaimsPrincipal user,
+        HttpContext httpContext,
         ISender sender,
         CancellationToken cancellationToken)
     {
+        httpContext.Response.Headers.CacheControl = "no-store";
+
         var userId = user.GetUserId();
         if (!userId.HasValue)
         {

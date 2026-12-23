@@ -1,4 +1,7 @@
-using System.Security.Claims;
+﻿using System.Security.Claims;
+using System.Text.Json;
+using EquipFlow.Application.Conversations;
+using EquipFlow.Application.Conversations.Commands;
 using EquipFlow.Application.Search.Queries;
 using EquipFlow.Application.Search.Services;
 using EquipFlow.Domain.Search;
@@ -47,22 +50,70 @@ public static class SearchEndpoints
             new SearchDocumentsQuery(request.QueryText, request.TopK, filters),
             cancellationToken);
 
+        var userId = httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? httpContext.User.FindFirstValue("sub");
+
         // The summary sits above the quoted passage and never replaces it: a refusal has nothing to
         // summarise, and a summary that cannot be written is simply absent.
         string? summary = null;
-        if (!result.IsRefusal && result.Results.Count > 0)
+        if (!result.IsRefusal && result.Results.Count > 0 && !string.IsNullOrWhiteSpace(userId))
         {
-            var userId = httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier)
-                ?? httpContext.User.FindFirstValue("sub");
+            summary = await summaryWriter.SummariseAsync(
+                userId,
+                request.QueryText,
+                result.Results[0].Content,
+                cancellationToken);
+        }
 
-            if (!string.IsNullOrWhiteSpace(userId))
-            {
-                summary = await summaryWriter.SummariseAsync(
+        // History is written only when the caller asks for it. The answer screen does, because a
+        // question asked there is a conversation. The diagnose screen reads passages through this
+        // same route and the evaluation harness runs the golden set through it, so both leave
+        // nothing behind: a history that fills with passage lookups is a history nobody reads.
+        Guid? conversationId = null;
+        if (request.RecordHistory
+            && !result.IsRefusal
+            && result.Results.Count > 0
+            && !string.IsNullOrWhiteSpace(userId))
+        {
+            conversationId = await sender.Send(
+                new StartConversationCommand(userId, ConversationTitle.From(request.QueryText)),
+                cancellationToken);
+
+            // The answer on this screen is the passage itself, so that is what the conversation
+            // keeps, with the citation it was shown under.
+            var top = result.Results[0];
+            var metadata = JsonSerializer.Serialize(
+                new
+                {
+                    citations = new[]
+                    {
+                        new
+                        {
+                            documentTitle = top.Citation.DocumentTitle,
+                            section = top.Citation.Section,
+                            page = top.Citation.Page
+                        }
+                    },
+                    isRefusal = false,
+                    refusalReason = (string?)null
+                },
+                JsonSerializerOptions.Web);
+
+            await sender.Send(
+                new AppendConversationMessageCommand(
+                    conversationId.Value,
                     userId,
-                    request.QueryText,
-                    result.Results[0].Content,
-                    cancellationToken);
-            }
+                    "user",
+                    request.QueryText),
+                cancellationToken);
+            await sender.Send(
+                new AppendConversationMessageCommand(
+                    conversationId.Value,
+                    userId,
+                    "assistant",
+                    top.Content,
+                    metadata),
+                cancellationToken);
         }
 
         return TypedResults.Ok(new SearchResponse(
@@ -70,7 +121,8 @@ public static class SearchEndpoints
             result.IsRefusal,
             result.RefusalReason,
             result.Kind,
-            summary));
+            summary,
+            conversationId));
     }
 
     /// <summary>
@@ -82,13 +134,20 @@ public static class SearchEndpoints
         bool IsRefusal,
         string? RefusalReason,
         RefusalKind Kind,
-        string? Summary);
+        string? Summary,
+        Guid? ConversationId = null);
 
+    /// <summary>
+    /// A search. <paramref name="RecordHistory"/> is false unless the caller is the answer screen:
+    /// the question and the quoted passage are written into the caller's conversation history only
+    /// when it is set.
+    /// </summary>
     internal sealed record SearchRequest(
         string QueryText,
         int TopK = 10,
         string? EquipmentId = null,
         string? ProductionLine = null,
         string? DocumentType = null,
-        string? DocumentVersion = null);
+        string? DocumentVersion = null,
+        bool RecordHistory = false);
 }
