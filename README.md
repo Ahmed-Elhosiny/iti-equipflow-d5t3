@@ -2,9 +2,9 @@
 
 > **ITI Technical Instructor Assessment**
 > **Assigned Variant:** D5T3 (Domain: Industrial Field Maintenance | Twist: Cost Governor)
-> **Variant Derivation:** Domain D5 = (National ID last two digits) mod 7 | Twist T3 = (Sum of all National ID digits) mod 8. *(Replace with your actual derivation if required by your specific invitation).*
+> **Variant Derivation:** Domain D5 = (National ID last two digits) mod 7 | Twist T3 = (Sum of all National ID digits) mod 8.
 
-An AI-powered equipment maintenance assistant for EquipTech Manufacturing. It ingests technical documentation, answers questions with verifiable citations, and executes a multi-step diagnostic workflow through a team of specialised AI agents — while a human Supervisor approves anything consequential and a Cost Governor enforces per-user token budgets.
+An AI-powered equipment maintenance assistant for EquipTech Manufacturing. It ingests technical documentation, answers questions with verifiable citations, and executes a multi-step diagnostic workflow through a team of specialised AI agents — while a human approves anything consequential (an Engineer decides what the crew raises, a Supervisor decides what an Engineer raises, and nobody decides their own) and a Cost Governor enforces per-user budgets.
 
 ---
 
@@ -47,7 +47,7 @@ The system implements a provider-agnostic LLM abstraction (`ILLMGenerationPort`)
 
 ### Provider Selection & Fallback
 
-Providers are registered as **.NET Keyed Services** and resolved dynamically via `ILLMProviderFactory`. The chain a request is tried against is exactly what configuration names: `Llm:DefaultProvider`, then `Llm:FallbackProvider` if one is set. Budget-aware routing on top of that chain (pre-flight estimation, cheaper tiers) is **not implemented**; nothing requests a specific model yet, so the router's answer is only used to price a reservation. Where the router returns no cheaper route, `CostGovernorService` substitutes a synthetic route at half the primary price (`MockFallbackRateMultiplier`). In the shipped API that route cannot win: `BudgetAwareModelRouter` returns a route for any non-zero primary price, and a primary of zero makes the synthetic price zero too, which fails the cheaper-than-primary test. It is reachable only by a host that supplies no router, which is how the cost governor's unit tests build the service, and one of them asserts a refusal whose estimated cost is the invented figure. `docs/SYSTEM-DESIGN.md` section 5.1 states the exact lines and the conditions.
+Providers are registered as **.NET Keyed Services** and resolved dynamically via `ILLMProviderFactory`. The chain a request is tried against is exactly what configuration names: `Llm:DefaultProvider`, then `Llm:FallbackProvider` if one is set. Nothing routes a request to a specific model yet, so the router's answer is only used to price a reservation. When the estimate does not fit what is left, `CostGovernorService` asks `BudgetAwareModelRouter` for a cheaper route and reserves at that rate. The router's cascade runs from the expensive model down to `gpt-4o-mini` and stops there: there is no free step, because a zero-cost route reserved successfully against an exhausted allowance and let the run go ahead, with the real cost arriving after the answer had been produced. If no cheaper route exists, or it does not fit either, the run is refused before any model call. `docs/SYSTEM-DESIGN.md` section 5.1 describes the conditions.
 
 A provider that is configured but cannot run stops the API at startup with a message naming the setting to fix. It is never silently replaced by another provider.
 
@@ -71,7 +71,7 @@ dotnet user-secrets set "Llm:Mock:Enabled" "true" --project src/WebApi
 dotnet user-secrets set "Llm:DefaultProvider" "Mock" --project src/WebApi
 ```
 
-The mock returns fixed, canned completions. It is for checking that the wiring works end to end, not for judging answer quality. Embeddings are always served by Ollama, whatever the chat provider is, so Ollama must be running with `mxbai-embed-large` pulled even on this path.
+The mock returns fixed, canned completions. It is for checking that the wiring works end to end, not for judging answer quality: no grounded answer can come from it, so `/api/ai/analyze` answers 503 rather than a fabricated diagnosis and `/api/chat/ask` refuses a mock completion. Run the demo path on Path A or on the Docker stack. Embeddings are always served by Ollama, whatever the chat provider is, so Ollama must be running with `mxbai-embed-large` pulled even on this path.
 
 The Docker stack in `docker-compose.yml` needs neither choice: it runs chat on the containerised Ollama and pulls `qwen2.5:7b-instruct` and `mxbai-embed-large` on first start, so it needs no key. The Docker containers do not read `.env`; their settings live in `docker-compose.yml`.
 
@@ -83,8 +83,8 @@ The Docker stack in `docker-compose.yml` needs neither choice: it runs chat on t
 |---|---|---|
 | Clean Architecture + CQRS | ✅ Implemented | Strict layer separation, MediatR |
 | Work Order Lifecycle | ✅ Implemented | Draft → PendingApproval → Approved/Rejected → Dispatched |
-| Safety Prerequisites | ✅ Implemented | Structural enforcement — unresolved prerequisites block dispatch |
-| Approval Gate | ✅ Implemented | Supervisor approve/reject/edit-and-approve, fully audited |
+| Safety Prerequisites | ✅ Implemented | Structural enforcement: submission is refused until every mandatory prerequisite is complete, and dispatch is only reachable from Approved |
+| Approval Gate | ✅ Implemented | Routed: an Engineer's order goes to a Supervisor, everything else to an Engineer, nobody decides their own; fully audited |
 | Cost Governor Core | ✅ Implemented | Per-user budgets, config-driven pre-flight, hard cut-off |
 | Per-Step Budget Enforcement | ✅ Implemented | Pre-flight and reconciliation before/after *each* agent step (ADR-004) |
 | RAG Foundation | ✅ Implemented | Document ingestion, structure-aware chunking (ADR-002), embeddings |
@@ -103,7 +103,7 @@ EquipFlow is fully containerized. You can run the entire stack (API, PostgreSQL 
 
 ### Prerequisites
 - Docker & Docker Compose
-- (Optional) Ollama running locally if you want to use the free local chat model instead of OpenAI. Embeddings always use Ollama, and the Docker stack starts its own.
+- Ollama running locally with `mxbai-embed-large` pulled, if you run the API outside Docker. Every embedding goes through Ollama whatever the chat provider is; the Docker stack starts its own and pulls what it needs.
 
 ### 1. Environment Setup
 Nothing to configure for the Docker stack: it runs chat on the containerised Ollama and pulls the models it needs. To use a hosted model instead, set `Llm__OpenAI__ApiKey` and `Llm__DefaultProvider: OpenAI` in the `api` service's environment in `docker-compose.yml`. The stack does not read `.env`; `.env.example` documents the variables for running the API outside Docker.
@@ -111,7 +111,7 @@ Nothing to configure for the Docker stack: it runs chat on the containerised Oll
 Running the API directly (`dotnet run --project src/WebApi`) is the case where you must choose a provider first: see [Choosing an LLM provider](#choosing-an-llm-provider).
 
 ### 2. Start the Stack & Seed Data
-This command starts the database, applies EF Core migrations, populates 12 equipment instances, 4 user budgets, and the document corpus.
+The second command is what creates the schema: it applies the EF Core migrations and populates 12 equipment instances, 4 user budgets and the document corpus. Wait for it to finish before using the API, and expect the first `docker compose up -d` to spend a few minutes pulling the two Ollama models (about 5 GB).
 ```bash
 docker compose up -d
 docker compose --profile tools run --rm seed
@@ -121,6 +121,24 @@ docker compose --profile tools run --rm seed
 The API is now running at `http://localhost:5000`.
 - **Swagger UI:** `http://localhost:5000/swagger`
 - **Health Check:** `http://localhost:5000/health`
+- **Demo UI:** [`Ahmed-Elhosiny/EquipFlow-UI`](https://github.com/Ahmed-Elhosiny/EquipFlow-UI). It points at `http://localhost:5036` (its `src/app/core/config.ts`), which is the port `dotnet run` uses; change that constant to `http://localhost:5000` when the API is the Docker stack.
+
+---
+
+## 🔐 Roles, Allowance and Refusal
+
+Four seeded accounts, all with the password `password`:
+
+| Account | Role | Can |
+|---|---|---|
+| `technician` | Technician | Ask the manuals (`/api/search`, `/api/chat/ask`, `/api/chat`), run the analysis (`/api/ai/analyze`), raise and submit work orders, ask for a higher allowance. |
+| `engineer` | Engineer | The same AI and work-order access, and the decisions routed to an Engineer: every order except one an Engineer raised. |
+| `manager` | Manager | Accounts (`/api/users`), the allowance (`/api/budgets`, `PUT /api/budgets/{userId}`, reviewing requests for more) and the machine registry (`POST /api/machines`). No AI, no work orders, no document ingest. |
+| `supervisor` | Supervisor | Ask the manuals, decide an order an Engineer raised, dispatch and cancel, and ingest or delete documents. Not the analysis. |
+
+Approval is routed rather than a flat role: an order an Engineer raised waits on a Supervisor, every other order waits on an Engineer, and nobody decides their own. `GET /api/workorders/pending-approvals` returns only what is waiting on the caller, which is why the queue differs by role.
+
+**The allowance.** Each user has a dollar limit (`CostGovernor:DefaultMonthlyBudgetUsd`, seeded at $5). Before a run the governor estimates the tokens it is about to spend at the primary model's rate plus a 1.2 safety margin, reserves that against the limit, and reconciles the real cost afterwards. If the estimate does not fit what is left, it retries once at the cheaper route the router names; if that does not fit either, the run is refused before any model call with HTTP 402 and a structured body (`type: "budget_exhausted"`, `remaining_budget_usd`, `estimated_cost_usd`, `options`). There is no free route to fall back on. `GET /api/budget/me` shows what is left, `GET /api/cost/spend` the rows already spent, and a Technician or Engineer can ask for more with `POST /api/budgets/me/increase-request`, which a Manager reviews.
 
 ---
 
@@ -146,16 +164,16 @@ dotnet test tests/EquipFlow.IntegrationTests --filter "CostGovernorEvalTests"
 
 ## 🎬 5-Minute Demo Path
 
-Follow this numbered script to experience every core capability of the D5T3 variant:
+Follow this numbered script to experience every core capability of the D5T3 variant. Every call needs the token from step 1, and each role switch needs a fresh login.
 
-1. **Authenticate:** Use the `/api/auth/login` endpoint in Swagger to get a JWT token for a `Technician` (password: `password`).
-2. **Ingest a Document:** As a `Manager`, POST a PDF to `/api/documents` with `equipmentId` and `productionLine` set (for example `P-101` and `Line-1`). The document is chunked the same way the seeded corpus is: one numbered section per chunk (`1. Scope`, `2. Tools and Equipment`, ...), each chunk carrying the page it starts on and the equipment it belongs to. Ask a question the document answers and the citation names its section and page. Posting the same file again returns the same document id instead of a duplicate. A PDF with no numbered headings is stored as one section, and a DOCX cites no page because the format carries none.
-3. **Ask a Grounded Question:** Send a POST request to `/api/chat` with: *"What are the common causes of P-101 overheating?"* Observe the verifiable citations in the response.
-4. **Run the Multi-Agent Workflow:** POST to `/api/ai/analyze` with the symptom: *"Pump P-101 is drawing 18% more current than normal and discharge pressure is low."* Observe the 3-agent sequential execution (Symptom → Diagnostic → Work Order).
-5. **Act on the Approval Gate:** Take the `WorkOrderId` from the previous step and POST to `/api/workorders/{id}/submit`. Then, log in as a `Supervisor` and POST to `/api/workorders/{id}/approve`.
-6. **Test Safety Guardrails (Adversarial):** Try to dispatch the work order *without* completing the mandatory safety prerequisites, or send a prompt injection attempt. Observe the system structurally refuse the request.
-7. **Inspect the Trace:** Use the `X-Correlation-Id` from the response headers to query `/api/runs/{runId}` and inspect the step-by-step agent execution, tool invocations, and genuine token costs.
-8. **Check the Cost Governor:** Query `/api/cost/spend` to see how the T3 Cost Governor tracked the token usage and enforced the budget.
+1. **Authenticate:** POST to `/api/auth/login` with `{"username": "technician", "password": "password"}`. All four seeded accounts use the password `password`. Paste the `token` it returns into Swagger's **Authorize** box before anything else.
+2. **Ask a Grounded Question:** POST to `/api/search` with `{"queryText": "What are the common causes of P-101 overheating?", "topK": 5}`. The answer quotes the manual passages, and each one carries its document, section and page. Ask something the corpus does not cover, `{"queryText": "What is the casing bolt torque on the K-501 compressor?"}`, and the answer is a refusal with `isRefusal: true` and the reason, not an invented figure. `/api/chat/ask` answers the same way inside a conversation; `/api/chat` runs the three-agent workflow and streams it.
+3. **Run the Multi-Agent Workflow:** POST to `/api/ai/analyze` with `{"symptomDescription": "Pump P-101 is drawing 18% more current than normal and discharge pressure is low."}`. The three agents run in sequence and the response carries the draft, the plan with the passage behind every step, and the safety checklist. Nothing is saved: the API composes the draft, it does not create a work order. Send your own `X-Correlation-Id` header (a GUID) and the run is recorded under it, so step 4 can open it.
+4. **Inspect the Trace:** GET `/api/runs/{runId}` with the `X-Correlation-Id` you sent in step 3; the API uses it as the run id, and if you leave the header out it generates one and echoes it back in the response header. The events show each agent's steps, the tools it called, and what each step cost. A run belongs to the user who started it, so read it before you switch accounts.
+5. **Raise the Work Order and Hit the Safety Gate:** POST to `/api/workorders` with `{"title": "P-101 overheating", "symptom": "Pump P-101 is drawing 18% more current than normal and discharge pressure is low.", "equipmentName": "P-101"}`. The id comes back as a JSON string. Add a mandatory step with `POST /api/workorders/{id}/safety` and `{"description": "Isolate and lock out P-101 before inspection.", "isMandatory": true, "sortOrder": 1}`, then POST `/api/workorders/{id}/submit`. It is refused with 409, because a mandatory safety step is still open. Read the step id from `GET /api/workorders/{id}`, complete it with `POST /api/workorders/{id}/safety/{stepId}/complete`, and submit again for 204.
+6. **Check the Cost Governor:** `GET /api/cost/spend` lists the rows the question and the run above wrote, with the model, the tokens and the cost of each, and `GET /api/budget/me` shows what the allowance has left. A Manager can lower the limit with `PUT /api/budgets/{userId}`, and the next ask is then refused with 402 before any model call.
+7. **Act on the Approval Gate:** the order a Technician raised waits on an **Engineer**: an Engineer's own order waits on a Supervisor, and nobody decides their own. Log in as `engineer` and POST `/api/workorders/{id}/approve` (the body is optional: `{"comment": "..."}`). Then log in as `supervisor` and POST `/api/workorders/{id}/dispatch`, which stays with the Supervisor.
+8. **Ingest a Document (optional, needs a PDF or DOCX of your own):** as a `Supervisor`, POST to `/api/documents` as `multipart/form-data` with the file in `file`, `type=EquipmentManual`, and optionally `equipmentId=P-101` and `productionLine=Line-1`. The document is chunked the same way the seeded corpus is: one numbered section per chunk (`1. Scope`, `2. Tools and Equipment`, ...), each chunk carrying the page it starts on and the equipment it belongs to. Posting the same file again returns the same document id instead of a duplicate. A PDF with no numbered headings is stored as one section, and a DOCX cites no page because the format carries none.
 
 ---
 
@@ -184,7 +202,7 @@ Comprehensive documentation is provided to explain the business context, system 
 | Database | PostgreSQL | 18 |
 | Vector Search | pgvector | latest |
 | LLM Abstraction | Custom `ILLMGenerationPort` | — |
-| Telemetry | Custom Event/Trace Store (PostgreSQL + JSONB) | � |
+| Telemetry | Custom Event/Trace Store (PostgreSQL + JSONB) | — |
 | Testing | xUnit + NSubstitute + Testcontainers | latest |
 
 ---
