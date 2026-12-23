@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
@@ -127,7 +127,9 @@ public sealed class ApiClient : IDisposable
         var (status, body) = await SendAsync(
             () => new HttpRequestMessage(HttpMethod.Post, "/api/chat/ask")
             {
-                Content = JsonContent.Create(new { question })
+                // The harness is not a person: a golden-set run must not write a hundred questions
+                // into the history of the account it runs under.
+                Content = JsonContent.Create(new { question, persistConversation = false })
             },
             cancellationToken);
 
