@@ -1,4 +1,4 @@
-using EquipFlow.Application.Ports;
+﻿using EquipFlow.Application.Ports;
 using EquipFlow.Application.WorkOrders.Ports;
 using EquipFlow.Domain.Enums;
 using MediatR;
@@ -61,6 +61,6 @@ public sealed class GetPendingApprovalsQueryHandler(IWorkOrderRepository reposit
         var names = await CreatorNames.ResolveAsync(users, waiting, cancellationToken);
 
         return waiting.Select(workOrder =>
-            WorkOrderDto.FromDomain(workOrder, CreatorNames.NameOf(names, workOrder.CreatedBy), CreatorNames.RoleOf(names, workOrder.CreatedBy)));
+            WorkOrderDto.FromDomain(workOrder, CreatorNames.NameOf(names, workOrder.CreatedBy), CreatorNames.RoleOf(names, workOrder.CreatedBy), id => CreatorNames.NameOf(names, id)));
     }
 }
