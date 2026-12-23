@@ -1,7 +1,8 @@
-using System.Security.Claims;
+﻿using System.Security.Claims;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using EquipFlow.Application.Agentic.Abstractions;
+using EquipFlow.Application.Conversations;
 using EquipFlow.Application.Conversations.Commands;
 using EquipFlow.Application.Conversations.Queries;
 using EquipFlow.Application.Conversations.Queries.Dtos;
@@ -273,36 +274,43 @@ public static class ChatEndpoints
                     request.Question,
                     searchResult.Results[0].Content,
                     cancellationToken);
-            var conversationId = request.ConversationId
-                ?? await sender.Send(
-                    new StartConversationCommand(
-                        userId,
-                        request.Question[..Math.Min(50, request.Question.Length)]),
-                    cancellationToken);
-            var metadata = JsonSerializer.Serialize(
-                new { citations, isRefusal, refusalReason },
-                JsonSerializerOptions.Web);
-            try
+            // The evaluation harness and any other machine caller answers through this route. It
+            // sets PersistConversation to false: a run of the golden set must not leave a hundred
+            // questions in the history of the account it ran under.
+            var conversationId = request.ConversationId ?? Guid.Empty;
+            if (request.PersistConversation)
             {
-                await sender.Send(
-                    new AppendConversationMessageCommand(
-                        conversationId,
-                        userId,
-                        "user",
-                        request.Question),
-                    cancellationToken);
-                await sender.Send(
-                    new AppendConversationMessageCommand(
-                        conversationId,
-                        userId,
-                        "assistant",
-                        answer,
-                        metadata),
-                    cancellationToken);
-            }
-            catch (InvalidOperationException)
-            {
-                return Results.NotFound();
+                conversationId = request.ConversationId
+                    ?? await sender.Send(
+                        new StartConversationCommand(
+                            userId,
+                            ConversationTitle.From(request.Question)),
+                        cancellationToken);
+                var metadata = JsonSerializer.Serialize(
+                    new { citations, isRefusal, refusalReason },
+                    JsonSerializerOptions.Web);
+                try
+                {
+                    await sender.Send(
+                        new AppendConversationMessageCommand(
+                            conversationId,
+                            userId,
+                            "user",
+                            request.Question),
+                        cancellationToken);
+                    await sender.Send(
+                        new AppendConversationMessageCommand(
+                            conversationId,
+                            userId,
+                            "assistant",
+                            answer,
+                            metadata),
+                        cancellationToken);
+                }
+                catch (InvalidOperationException)
+                {
+                    return Results.NotFound();
+                }
             }
 
             return Results.Ok(new ChatAskResponse(
@@ -396,7 +404,14 @@ public static class ChatEndpoints
     }
 }
 
-public sealed record ChatAskRequest(string Question, Guid? ConversationId = null);
+/// <summary>
+/// A question for the grounded-answer route. <paramref name="PersistConversation"/> is false only
+/// for machine callers such as the evaluation harness, which must not write into a person's history.
+/// </summary>
+public sealed record ChatAskRequest(
+    string Question,
+    Guid? ConversationId = null,
+    bool PersistConversation = true);
 
 public sealed record ChatAskResponse(
     Guid ConversationId,
