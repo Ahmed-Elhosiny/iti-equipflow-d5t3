@@ -207,6 +207,102 @@ Comprehensive documentation is provided to explain the business context, system 
 
 ---
 
+## 🚢 Deployment (CI/CD and infrastructure as code)
+
+The repository ships its delivery pipeline: GitHub Actions builds and publishes the image,
+and a compose stack with TLS is what runs it on a host. Nothing here is a manual deploy.
+
+### What happens on a push to main
+
+1. `CI` (`.github/workflows/ci.yaml`) restores, builds and tests the solution and runs TruffleHog.
+2. `CD` (`.github/workflows/cd.yml`) runs when `CI` succeeds on `main`. It builds the root
+   `Dockerfile` and pushes `ghcr.io/<owner>/iti-equipflow-d5t3/api:<commit-sha>` and `:latest`.
+   This job needs no secrets, so it runs on any clone.
+3. The `deploy` job then runs **only if** the `production` environment holds `DEPLOY_HOST` and
+   `DEPLOY_SSH_KEY`. Without them the run stays green and its summary says the deploy was skipped.
+
+You can also run it by hand: **Actions → CD → Run workflow**, optionally passing a commit SHA and
+ticking `run_migrations`.
+
+### Secrets and variables (the `production` environment)
+
+| Name | Kind | Required | Purpose |
+|---|---|---|---|
+| `DEPLOY_HOST` | secret | yes, to deploy | Hostname or IP of the server |
+| `DEPLOY_USER` | secret | yes, to deploy | SSH user that can run Docker |
+| `DEPLOY_SSH_KEY` | secret | yes, to deploy | Private key for that user |
+| `DEPLOY_PORT` | secret | no | SSH port, default 22 |
+| `DEPLOY_PATH` | secret | no | App directory on the host, default `equipflow` |
+| `DEPLOY_KNOWN_HOSTS` | secret | no | Pinned host key; without it the job trusts the host on first contact |
+| `DEPLOY_URL` | variable | no | Public URL, shown on the deployment in the Actions tab |
+
+`GITHUB_TOKEN` is used for GHCR and needs no setup. No secret or host is stored in the repository.
+
+### The stack on the host
+
+`deploy/docker-compose.prod.yml` runs four services:
+
+| Service | Image | Notes |
+|---|---|---|
+| `caddy` | `caddy:2-alpine` | TLS and reverse proxy, config in `deploy/Caddyfile` |
+| `api` | the published image, pinned by `IMAGE_TAG` | `/health/live` healthcheck, port 8080 internal |
+| `db` | `pgvector/pgvector:pg18` | no published port; `pgdata` volume |
+| `ollama` + `ollama-init` | `ollama/ollama` | embeddings only, pulls `mxbai-embed-large` once |
+
+Chat runs on a hosted OpenAI-compatible endpoint (`LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`,
+`LLM_ENDPOINT`), so the host never runs a 7B model. Embeddings are always Ollama: `IEmbeddingPort`
+is bound to `OllamaEmbeddingAdapter` in `Program.cs`, and the schema is `vector(1024)`.
+
+### First deploy
+
+```bash
+# on the host, once
+git clone https://github.com/Ahmed-Elhosiny/iti-equipflow-d5t3.git equipflow   # or let CD copy deploy/
+cd equipflow && cp deploy/env.prod.example deploy/.env && chmod 600 deploy/.env
+$EDITOR deploy/.env                       # database password, JWT key, CORS origin, domain, LLM key
+GHCR_USER=<user> GHCR_TOKEN=<read:packages> ./deploy/bootstrap.sh --up
+./deploy/migrate.sh                       # applies migrations, creates pgvector, seeds the corpus
+```
+
+Point the domain's A record at the host and open ports 80/443 before `bootstrap.sh --up`, so Caddy
+can obtain its certificate.
+
+### Roll back
+
+The image tag is the commit SHA, and the compose file reads it from `deploy/.env`:
+
+```bash
+# on the host
+IMAGE_TAG=<previous-sha> docker compose --env-file deploy/.env -f deploy/docker-compose.prod.yml up -d
+```
+
+Or run **Actions → CD → Run workflow** with that SHA in `image_tag` (the deploy job reuses the tag
+that is already in GHCR; the build job still publishes the current commit).
+
+### Verification checklist
+
+```bash
+curl -fsS https://$API_DOMAIN/health/live        # 200 once the process is up
+curl -fsS https://$API_DOMAIN/health/ready       # includes the database and model probes
+curl -fsS -X POST https://$API_DOMAIN/api/auth/login \
+  -H 'content-type: application/json' \
+  -d '{"username":"technician","password":"password"}'   # demo account, returns a token
+```
+
+Then, with the token: `POST /api/search` with `{"queryText":"What are the common causes of P-101 overheating?","topK":5}`
+should answer with citations. The Swagger UI at `/swagger` is mapped **only** in the Development
+environment (`Program.cs:337`), so a Production deployment serves the API without it; set
+`ASPNETCORE_ENVIRONMENT=Development` in `deploy/.env` when reviewers need it.
+
+### Notes and limits
+
+- The stack assumes one host and one API instance, matching `docs/SYSTEM-DESIGN.md` (single-instance
+  MVP). The semantic cache and the active-run registry are in memory.
+- `deploy/migrate.sh` is the only migrate path in the repository: `--seed` runs the EF migrations,
+  creates the `vector` extension and seeds baseline data, skipping any table that already has rows.
+- Terraform for the host itself is not in this repository yet; the compose file, Caddy config and
+  `bootstrap.sh` are the infrastructure as code today.
+
 ## 📄 License
 
 MIT License — see [LICENSE](LICENSE) for details.
