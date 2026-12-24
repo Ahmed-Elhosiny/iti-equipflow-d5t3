@@ -121,7 +121,7 @@ docker compose --profile tools run --rm seed
 The API is now running at `http://localhost:5000`.
 - **Swagger UI:** `http://localhost:5000/swagger`
 - **Health Check:** `http://localhost:5000/health`
-- **Demo UI:** [`Ahmed-Elhosiny/EquipFlow-UI`](https://github.com/Ahmed-Elhosiny/EquipFlow-UI). It points at `http://localhost:5036` (its `src/app/core/config.ts`), which is the port `dotnet run` uses; change that constant to `http://localhost:5000` when the API is the Docker stack.
+- **Demo UI:** [`Ahmed-Elhosiny/EquipFlow`](https://github.com/Ahmed-Elhosiny/EquipFlow), published at <https://ahmed-elhosiny.github.io/EquipFlow/>. It points at `http://localhost:5036` (its `src/app/core/config.ts`), which is the port `dotnet run` uses; change that constant to `http://localhost:5000` when the API is the Docker stack.
 
 ---
 
