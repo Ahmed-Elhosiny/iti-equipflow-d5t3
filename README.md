@@ -166,6 +166,9 @@ dotnet test tests/EquipFlow.IntegrationTests --filter "CostGovernorEvalTests"
 
 Follow this numbered script to experience every core capability of the D5T3 variant. Every call needs the token from step 1, and each role switch needs a fresh login.
 
+- **Product demo (video):** [EquipFlow Demo (D5 T3)](https://youtu.be/unJ-byDtmLs)
+- **Teaching sample (video):** [Retrieval-Augmented Generation (RAG)](https://youtu.be/WIomw3KUCLU)
+
 1. **Authenticate:** POST to `/api/auth/login` with `{"username": "technician", "password": "password"}`. All four seeded accounts use the password `password`. Paste the `token` it returns into Swagger's **Authorize** box before anything else.
 2. **Ask a Grounded Question:** POST to `/api/search` with `{"queryText": "What are the common causes of P-101 overheating?", "topK": 5}`. The answer quotes the manual passages, and each one carries its document, section and page. Ask something the corpus does not cover, `{"queryText": "What is the casing bolt torque on the K-501 compressor?"}`, and the answer is a refusal with `isRefusal: true` and the reason, not an invented figure. `/api/chat/ask` answers the same way inside a conversation; `/api/chat` runs the three-agent workflow and streams it.
 3. **Run the Multi-Agent Workflow:** POST to `/api/ai/analyze` with `{"symptomDescription": "Pump P-101 is drawing 18% more current than normal and discharge pressure is low."}`. The three agents run in sequence and the response carries the draft, the plan with the passage behind every step, and the safety checklist. Nothing is saved: the API composes the draft, it does not create a work order. Send your own `X-Correlation-Id` header (a GUID) and the run is recorded under it, so step 4 can open it.
